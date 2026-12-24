@@ -1,8 +1,8 @@
 """Canonical transaction schema — the single normalized shape every source maps into.
 
 Money is stored in **paise** (integer-valued Decimal, rupees x 100) to eliminate
-floating-point matching errors, and is always positive; direction/type lives in
-`txn_type` (see docs/raw_schemas.md and the per-source mappers).
+floating-point matching errors, and is always positive; the kind of movement lives in
+`txn_type` and which way the money moved in `direction` (see docs/raw_schemas.md).
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, field_validator
 
 SourceType = Literal["ledger", "settlement", "bank"]
 TxnType = Literal["payment", "refund", "fee", "chargeback", "adjustment"]
+Direction = Literal["credit", "debit"]
 
 
 class CanonicalTransaction(BaseModel):
@@ -26,6 +27,8 @@ class CanonicalTransaction(BaseModel):
     reference: str
     counterparty: str
     txn_type: TxnType
+    direction: Direction = "credit"
+    is_duplicate: bool = False
     raw_record: dict = Field(default_factory=dict)
 
     @field_validator("amount")

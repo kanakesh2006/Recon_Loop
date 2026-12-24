@@ -1,25 +1,21 @@
 """Ingestor for bank_statement.csv -> CanonicalTransaction list.
 
-Credits become positive-amount payments; debits become positive-amount rows
-whose txn_type is inferred from keywords in the description (refund /
-chargeback, else adjustment). Exactly one canonical row per bank row — a
-bundled payout credit ingests as a single row with the summed amount.
+Credits become payments; debits get a txn_type inferred from keywords in the
+description (refund / chargeback, else adjustment). Exactly one canonical row per
+bank row — a bundled payout credit ingests as a single row with the summed amount.
 """
 
 from __future__ import annotations
 
-import csv
-import sys
 from decimal import Decimal
-from pathlib import Path
 
 from .canonical import CanonicalTransaction, TxnType
-from .ledger_mapper import parse_date, to_paise
+from .common import IngestionReport, UniqueIds, parse_date, read_source, to_paise
 
 _ZERO = Decimal("0")
 
 
-def infer_debit_type(description: str) -> TxnType:
+def infer_debit_type(description: str | None) -> TxnType:
     value = (description or "").lower()
     if "chargeback" in value or "reversal" in value:
         return "chargeback"
@@ -28,69 +24,57 @@ def infer_debit_type(description: str) -> TxnType:
     return "adjustment"
 
 
-def ingest_bank(csv_path: str) -> list[CanonicalTransaction]:
+def ingest_bank(
+    csv_path: str, report: IngestionReport | None = None
+) -> list[CanonicalTransaction]:
     """Read the bank statement CSV into canonical transactions.
 
-    Rows with no parseable amount (debit and credit both zero/empty) are skipped
-    with a warning. Duplicate reference_no within the same direction gets a
-    `#2`, `#3`, ... suffix so txn_id stays unique within the source.
+    Debits are accepted with either sign, since banks export both. Rows that are
+    undated, unreferenced or carry no single amount are skipped and recorded in
+    `report`.
     """
+    report = report or IngestionReport("bank")
+    ids = UniqueIds()
     transactions: list[CanonicalTransaction] = []
-    seen_ids: dict[str, int] = {}
 
-    path = Path(csv_path)
-    if not path.exists():
-        raise FileNotFoundError(f"bank CSV not found: {csv_path}")
+    for line_no, row in read_source(csv_path, "bank", report):
+        txn_date = parse_date(row.get("date"))
+        credit = to_paise(row.get("credit")) or _ZERO
+        debit = abs(to_paise(row.get("debit")) or _ZERO)
+        reference_no = (row.get("reference_no") or "").strip()
+        description = (row.get("description") or "").strip()
 
-    with open(path, newline="", encoding="utf-8") as handle:
-        for line_no, row in enumerate(csv.DictReader(handle), start=2):
-            txn_date = parse_date(row.get("date", ""))
-            credit = to_paise(row.get("credit")) or _ZERO
-            debit = to_paise(row.get("debit")) or _ZERO
-            reference_no = (row.get("reference_no") or "").strip()
-            description = (row.get("description") or "").strip()
+        if txn_date is None:
+            report.skip(line_no, "unrecognized date")
+            continue
+        if not reference_no:
+            report.skip(line_no, "missing reference_no")
+            continue
+        if credit > 0 and debit > 0:
+            report.skip(line_no, "both debit and credit set")
+            continue
+        if credit <= 0 and debit <= 0:
+            report.skip(line_no, "no amount")
+            continue
 
-            if txn_date is None or not reference_no:
-                print(
-                    f"[bank_mapper] skipping malformed row {line_no} in {path.name}",
-                    file=sys.stderr,
-                )
-                continue
-
-            if credit > 0 and debit > 0:
-                print(
-                    f"[bank_mapper] skipping row {line_no}: both debit and credit set",
-                    file=sys.stderr,
-                )
-                continue
-
-            if credit > 0:
-                direction, amount, txn_type = "cr", credit, "payment"
-            elif debit > 0:
-                direction, amount, txn_type = "dr", debit, infer_debit_type(description)
-            else:
-                print(
-                    f"[bank_mapper] skipping row {line_no}: no amount",
-                    file=sys.stderr,
-                )
-                continue
-
-            base_id = f"bnk_{direction}_{reference_no}"
-            count = seen_ids.get(base_id, 0) + 1
-            seen_ids[base_id] = count
-            txn_id = base_id if count == 1 else f"{base_id}#{count}"
-
-            transactions.append(
-                CanonicalTransaction(
-                    txn_id=txn_id,
-                    source="bank",
-                    amount=amount,
-                    currency="INR",
-                    date=txn_date,
-                    reference=reference_no,
-                    counterparty=description,
-                    txn_type=txn_type,
-                    raw_record=dict(row),
-                )
+        is_debit = debit > 0
+        txn_id, is_duplicate = ids.claim(
+            f"bnk_{'dr' if is_debit else 'cr'}_{reference_no}"
+        )
+        transactions.append(
+            CanonicalTransaction(
+                txn_id=txn_id,
+                source="bank",
+                amount=debit if is_debit else credit,
+                currency="INR",
+                date=txn_date,
+                reference=reference_no,
+                counterparty=description,
+                txn_type=infer_debit_type(description) if is_debit else "payment",
+                direction="debit" if is_debit else "credit",
+                is_duplicate=is_duplicate,
+                raw_record=row,
             )
+        )
+        report.rows_ingested += 1
     return transactions
