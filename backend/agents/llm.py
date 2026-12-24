@@ -31,6 +31,9 @@ REQUEST_TIMEOUT_SECONDS = 30
 _PERMANENT_STATUS = {400, 401, 403, 404, 413, 422}
 _RETRY_AFTER = re.compile(r"try again in (?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?", re.I)
 
+_CITATION_TOKEN = re.compile(r"\s*【(?!\s*CONFIDENCE)([^】]*)】", re.I)
+_CITED_SOURCE = re.compile(r"[\w-]+\.md|(?:led|stl|bnk)_[\w/-]+")
+
 
 class LLMUnavailableError(RuntimeError):
     """The model could not produce an answer within the retry budget."""
@@ -84,6 +87,16 @@ def build_llm():
         return None
 
 
+def readable_citations(text: str) -> str:
+    """gpt-oss cites as 【{"doc":"x.md"}】; show "(x.md)", or nothing if it names no source."""
+
+    def replace(token: re.Match) -> str:
+        sources = dict.fromkeys(_CITED_SOURCE.findall(token.group(1)))
+        return f" ({', '.join(sources)})" if sources else ""
+
+    return _CITATION_TOKEN.sub(replace, text)
+
+
 def _is_retryable(exc: Exception) -> bool:
     if type(exc).__name__ == "GraphRecursionError":
         return False
@@ -124,7 +137,7 @@ def invoke_with_retry(
             content = messages[-1].content if messages else ""
             text = content if isinstance(content, str) else str(content)
             if text.strip():
-                return text.strip()
+                return readable_citations(text).strip()
             raise LLMUnavailableError("model returned an empty answer")
         except LLMUnavailableError:
             raise

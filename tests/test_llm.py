@@ -3,6 +3,7 @@
 import pytest
 
 from backend.agents import llm
+from backend.agents.llm import readable_citations
 
 
 class Boom(Exception):
@@ -74,3 +75,19 @@ def test_attempts_are_capped(clock):
 def test_empty_answer_is_a_failure(clock):
     with pytest.raises(llm.LLMUnavailableError):
         llm.invoke_with_retry(Agent("  "), {})
+
+
+@pytest.mark.parametrize(
+    ("raw", "shown"),
+    [
+        (
+            'Reversed【{"source":"policy","doc":"chargeback_policy.md"}】.',
+            "Reversed (chargeback_policy.md).",
+        ),
+        ('Paid 【{"txn_id":"led_order_a1"}】 late', "Paid (led_order_a1) late"),
+        ("Done【4†L1-L3】.", "Done."),
+        ("Done. 【CONFIDENCE: 0.9】", "Done. 【CONFIDENCE: 0.9】"),
+    ],
+)
+def test_model_citation_tokens_are_made_readable(raw, shown):
+    assert readable_citations(raw) == shown
