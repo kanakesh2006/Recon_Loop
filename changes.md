@@ -348,3 +348,33 @@ Congratulations on a flawless collaboration!
 2. **FakeQuery & Test Fixes:** Resolved edge-cases in the backend mock data stores where the newly introduced `in_` filter logic caused 502 Bad Gateways in the test suite. Re-aligned all `ExceptionExplainer` test assertions to properly expect the new graceful degradation tuple structure `(Explanation, Confidence)`.
 3. **End-to-End Build Polish:** Verified that both the Vite frontend and FastAPI backend start successfully with zero startup crashes or trace telemetry failures.
 4. **MVP Ready:** ReconLoop is now perfectly stable, dynamically responsive to file uploads, rate-limit resilient, beautifully styled, and fully feature-complete for the hackathon presentation. Good luck!
+
+---
+
+## [2026-12-25 01:25] — End-to-end audit, fixes and hardening (branch `audit/hardening`)
+
+**Claude:** Audited the whole project, then fixed, refactored and extended it. 241 tests pass (was 121), and the frontend builds again.
+
+**Critical fixes**
+1. **Money was never compared.** An order of ₹10,000 settled at ₹100 auto-matched at confidence 1.0, because matching IDs were enough. Order amount, fee, GST and bank credit are now reconciled (`backend/matching/amounts.py`).
+2. **Frontend and Docker builds failed** on an unused function in `FileUpload.tsx`; clean installs failed because `python-multipart` was missing from `requirements.txt`.
+3. **Uploads failed silently.** A BOM gave 0 events, wrong columns "succeeded" with 0 events, and a negative amount crashed. Now handled or rejected with a reason (`backend/ingestion/common.py`).
+4. **The server froze during LLM calls**, including the progress stream. Jobs now run in a worker thread.
+5. **The copilot answered from the sample data** after a user uploaded their own files. The agents now use the active batch.
+6. **The queue mixed open items from every past run**, and failed audit writes were ignored. The queue covers the latest run, and unsaved runs are labelled in the UI.
+
+**Refactoring**
+- `backend/api/main.py` (484 lines) split into routes, jobs, schemas and dependencies.
+- One ingestion path, one LLM retry policy and one rate limiter instead of copies.
+- Frontend: typed API client, theme tokens (dark mode never worked before), single-purpose components.
+
+**New**
+- Root cause, amount at stake and suggested action for every open item, with or without an LLM.
+- Resolve workflow backed by an append-only `resolution_log`; database triggers now reject edits to history.
+- Exception precision/recall, link accuracy and 25 stress batches in `eval_report.md`.
+- Keyword policy search when embeddings are unavailable. Before, a refused embedding request silently removed policy grounding.
+- Drag-and-drop upload (documented before, but missing), sample-data run, queue filters.
+
+**Corrected claims:** "immutable" is now "append-only" and actually enforced; throughput is ~3,700/sec on 86 events and ~8,600/sec at 10,000 (was "~10,000/sec"); LangSmith tracing is opt-in because it sends transaction data; the landing page no longer says Pinecone does the fuzzy matching.
+
+**Not verified:** Docker images were not built (daemon not running), and no run was saved to a live Supabase project. `docs/schema.sql` was tested on PGlite instead, both fresh and as an upgrade.

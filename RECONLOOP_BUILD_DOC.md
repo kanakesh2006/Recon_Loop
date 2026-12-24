@@ -65,7 +65,7 @@ ReconLoop is differentiated on three specific axes the shipped products don't co
 
 ## 4. Architecture
 
-![ReconLoop Architecture](architecture.png)
+![ReconLoop Architecture](architecture.svg)
 
 ### Layer-by-layer breakdown
 
@@ -83,16 +83,16 @@ ReconLoop is differentiated on three specific axes the shipped products don't co
 **Layer 3 — Tiered Matching Engine**
 - **Stage 1 — Exact match:** transaction ID / UTR + amount + date. Cheapest, highest-confidence, run first.
 - **Stage 2 — Fuzzy match:** tolerance bands for amount (fee/rounding drift), sliding-window date matching (settlement delay), token-based reference matching, one-to-many handling for bundled payouts.
-- **Stage 3 — Confidence scorer:** combines signals from stages 1-2 into a single confidence score per candidate match, and routes each transaction into **auto-matched** (94.2% match rate), **needs review**, or **exception**.
+- **Stage 3 — Confidence scorer:** combines signals from stages 1-2 into a single confidence score per candidate match, checks that order amount, fee, GST and bank credit agree, and routes each transaction into **auto-matched** (94.2% match rate), **needs review**, or **exception**.
 
 **Layer 4 — Agentic Reasoning (built on LangGraph ReAct Agent + Groq)**
-- **Vector store / RAG knowledge base:** Pinecone Serverless (768-d `bge-vectors` via Hugging Face `BAAI/bge-base-en-v1.5`), containing fee schedules, refund/chargeback policy docs, and settlement delay rules.
+- **Vector store / RAG knowledge base:** Pinecone Serverless (768-d `bge-vectors` via Hugging Face `BAAI/bge-base-en-v1.5`), containing fee schedules, refund/chargeback policy docs, amount-mismatch and settlement delay rules. If it is unavailable, the same files are searched by keyword.
 - **Exception Explainer Agent:** for every item that lands in the exception queue, retrieves relevant grounded context and produces a plain-English explanation ("this is short by ₹12 because Razorpay's standard 2% + ₹3 fee wasn't netted out in the ledger entry") along with an **AI Confidence Score** and suggested resolutions.
 - **Settlement Q&A Copilot:** a chat interface over the same data — "why is order #4521 short by ₹12?" — featuring **Web Speech API Voice Dictation** for hands-free queries.
 
 **Layer 5 — Audit Trail & Evaluation Harness**
-- **Immutable audit log:** Supabase (PostgreSQL) stores every match/no-match decision, rule/model fired, confidence score, timestamp, and LLM explanations.
-- **Evaluation harness:** runs the full pipeline against a held-out 86-record batch and reports match rate (94.2%), 100% routing accuracy, throughput (~10k events/sec), and an **honest exception list**.
+- **Append-only audit log:** Supabase (PostgreSQL), with triggers that reject changes to history, stores every match/no-match decision, rule/model fired, confidence score, timestamp, and LLM explanations.
+- **Evaluation harness:** runs the full pipeline against a held-out 86-record batch and reports match rate (94.2%), 100% routing accuracy, throughput (~8.6k events/sec at 10,000 events), exception precision/recall, robustness across 25 stress seeds, and an **honest exception list**.
 
 **Layer 6 — Interface**
 - React 19 + TypeScript + Vite + Tailwind CSS v4 dashboard: matched ledger view, exception queue with AI confidence badges, and real-time Server-Sent Events (SSE) streaming.
@@ -106,8 +106,9 @@ ReconLoop is differentiated on three specific axes the shipped products don't co
 ```json
 {
   "txn_id": "string",
-  "source": "ledger | settlement | bank | tax",
-  "amount": "decimal",
+  "source": "ledger | settlement | bank",
+  "amount": "integer paise, always positive",
+  "direction": "credit | debit",
   "currency": "INR",
   "date": "ISO-8601",
   "reference": "string",
@@ -123,14 +124,36 @@ ReconLoop is differentiated on three specific axes the shipped products don't co
 {
   "match_id": "string",
   "txn_ids": ["ledger_txn_id", "settlement_txn_id", "bank_txn_id"],
-  "match_stage": "exact | fuzzy | manual",
+  "match_stage": "exact | fuzzy | unmatched",
   "confidence_score": 0.0,
   "status": "auto_matched | needs_review | exception",
   "rule_or_model": "string, e.g. exact_id_amount_date | fuzzy_token_v1",
-  "timestamp": "ISO-8601",
-  "explanation": "filled in by Exception Explainer Agent if status = exception"
+  "matched_at": "ISO-8601",
+  "explanation": "LLM or rule-based text for every open item",
+  "details": {
+    "root_cause": "e.g. chargeback | duplicate_ledger_entry | pending_settlement",
+    "reason": "string",
+    "suggested_action": "string",
+    "policy": "policy file name",
+    "exposure_paise": 0,
+    "explanation_source": "llm | rules"
+  }
 }
 ```
+
+### Resolution record (one per human decision; the latest wins)
+
+```json
+{
+  "match_id": "string",
+  "action": "approved | corrected | written_off | escalated",
+  "note": "string",
+  "resolved_by": "self-declared name",
+  "resolved_at": "ISO-8601"
+}
+```
+
+`docs/schema.sql` is the authoritative definition. Triggers reject UPDATE, DELETE and TRUNCATE on all three tables.
 
 ---
 
@@ -166,18 +189,18 @@ Generate a labeled dataset where you **know the ground truth** before the pipeli
 ## 7. Feature List
 
 **Core (must-have for submission):**
-- [ ] Multi-source ingestion (minimum 3 sources: ledger, settlement, bank)
-- [ ] Canonical schema normalization
-- [ ] Tiered matching engine (exact → fuzzy → confidence scoring)
-- [ ] Exception queue with RAG-grounded explanations
-- [ ] Immutable audit trail for every decision
-- [ ] Evaluation harness against held-out labeled batch, with reported metrics
-- [ ] Dashboard showing matched ledger + exceptions + metrics
+- [x] Multi-source ingestion (minimum 3 sources: ledger, settlement, bank)
+- [x] Canonical schema normalization
+- [x] Tiered matching engine (exact → fuzzy → confidence scoring)
+- [x] Exception queue with RAG-grounded explanations
+- [x] Append-only audit trail for every decision, including human resolutions
+- [x] Evaluation harness against held-out labeled batch, with reported metrics
+- [x] Dashboard showing matched ledger + exceptions + metrics
 
 **High-value additions (strong differentiators if time allows):**
-- [ ] Conversational Settlement Q&A copilot
+- [x] Conversational Settlement Q&A copilot
 - [ ] Tax-line matcher (4th source)
-- [ ] "One failure handled gracefully" — a specific, demoable case where the system correctly identifies it *cannot* resolve something and says so, rather than guessing
+- [x] "One failure handled gracefully" — a specific, demoable case where the system correctly identifies it *cannot* resolve something and says so, rather than guessing
 
 **Stretch (only if core is fully solid):**
 - [ ] Learn-from-correction loop (human resolves an exception → gets added to the RAG knowledge base for next time)
@@ -192,10 +215,10 @@ Generate a labeled dataset where you **know the ground truth** before the pipeli
 | Backend API | FastAPI + Uvicorn | Server-Sent Events (SSE) streaming progress & REST endpoints |
 | Frontend | React 19 + TypeScript + Vite + Tailwind CSS v4 | Dynamic upload, glassmorphism dashboard, Web Speech API voice copilot |
 | Matching engine | Python, pandas, rapidfuzz | Tiered exact key & fuzzy reference matching (integer paise arithmetic) |
-| Audit trail & Database | Supabase (PostgreSQL) | Immutable audit log, matched transaction records, LLM explanations |
+| Audit trail & Database | Supabase (PostgreSQL) | Append-only audit log, match records, explanations, human resolutions |
 | Vector store (RAG) | Pinecone Serverless | Dual-embedding namespaces (`bge-vectors`, `minilm-vectors`) |
 | Embeddings | Hugging Face Inference API | Primary: `BAAI/bge-base-en-v1.5` (768-d), Fallback: `all-MiniLM-L6-v2` |
-| Agent Framework | LangChain + LangGraph | ReAct Agent with LangSmith tracing & stateful thread memory |
+| Agent Framework | LangChain + LangGraph | ReAct Agent with opt-in LangSmith tracing & bounded per-session memory |
 | LLMs | Groq API | Primary: `openai/gpt-oss-120b`, Fallback: `openai/gpt-oss-20b` |
 | Synthetic data | Python + Faker | Seeded 86-event held-out batch with 8 edge-case categories |
 
@@ -206,7 +229,7 @@ Generate a labeled dataset where you **know the ground truth** before the pipeli
 ```
 reconloop/
 ├── README.md                            # problem, solution, how to run, metrics summary
-├── reconloop_architecture_detailed.svg  # system architecture diagram (SVG)
+├── architecture.svg                     # system architecture diagram
 ├── data/
 │   ├── generate_synthetic.py            # produces labeled held-out batch
 │   ├── validate_ground_truth.py         # ground-truth sanity check
@@ -216,11 +239,12 @@ reconloop/
 │   ├── ingestion/                       # schema mappers per source (ledger, settlement, bank)
 │   ├── matching/                        # exact, fuzzy, confidence router pipeline
 │   ├── agents/                          # Pinecone RAG, LangGraph explainer + copilot
-│   ├── audit/                           # Supabase audit logger
+│   ├── audit/                           # audit logger + run repository
 │   ├── eval/                            # evaluation harness + metrics report
-│   └── api/                             # FastAPI endpoints & SSE worker
+│   └── api/                             # FastAPI routes, background jobs, schemas
 ├── frontend/                            # React 19 + Tailwind v4 dashboard & chat UI
-├── docs/                                # schemas, demo script, architecture
+├── tests/                               # backend test suite
+├── docs/                                # database schema, raw formats, demo script
 ├── eval_report.md                       # generated: full measured evaluation
 └── run_dev.py                           # starts backend + frontend together
 ```

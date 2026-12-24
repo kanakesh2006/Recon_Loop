@@ -6,11 +6,12 @@
 ## Pre-flight checklist (before the demo)
 
 - [ ] `.env` present with `GROQ_API_KEY`, `HUGGING_FACE_API_KEY`, `PINECONE_API_KEY`, `SUPABASE_URL`, `SUPABASE_KEY`
-- [ ] One fresh eval run completed: `.venv\Scripts\python backend\eval\run_eval.py` (writes `eval_report.md`, uploads the audit trail to Supabase)
-- [ ] Knowledge base seeded (once ever): `.venv\Scripts\python backend\agents\vector_store.py data\policies`
+- [ ] One fresh eval run completed: `.venv\Scripts\python backend\eval\run_eval.py` (writes `eval_report.md`, uploads the audit trail to Supabase). Check that it reports the upload: a paused Supabase project fails quietly into offline mode
+- [ ] `docs/schema.sql` applied, and `SUPABASE_KEY` set to the service role key
+- [ ] Knowledge base seeded (again after any change in `data/policies`): `.venv\Scripts\python backend\agents\vector_store.py data\policies`
 - [ ] Terminal open at project root, venv activated
 - [ ] Browser tab ready at `http://localhost:5173` (after starting `run_dev.py`)
-- [ ] Fallback if Wi-Fi flakes: the eval run + report work fully offline; only the copilot chat needs the LLM (it degrades to a clean "unavailable" message, which is itself a talking point)
+- [ ] Fallback if Wi-Fi flakes: matching, the report and rule-based explanations work fully offline; only the copilot and AI explanations need the LLM (it degrades to a clean "unavailable" message, which is itself a talking point)
 
 ---
 
@@ -32,9 +33,9 @@ data/samples/bank_statement.csv       (what actually hit the bank)
 
 **Run:** `.venv\Scripts\python backend\eval\run_eval.py`
 
-**Say (while it runs, ~5 seconds):**
-- "One command closes the loop: normalize three sources into one canonical schema, tiered matching — exact keys first, then fuzzy with amount/date/reference tolerance — then every decision routed by confidence and written to an immutable Supabase audit trail."
-- Point at the output: **94.2% auto-match rate, 100% routing accuracy, 2 honest exceptions, ~10,000 events/sec.**
+**Say (while it runs, ~30 seconds with AI explanations, much faster with `--no-llm`):**
+- "One command closes the loop: normalize three sources into one canonical schema, tiered matching — exact keys first, then fuzzy with amount/date/reference tolerance — then every decision routed by confidence and written to an append-only Supabase audit trail that the database itself refuses to edit."
+- Point at the output: **94.2% auto-match rate, 100% routing accuracy, 2 honest exceptions, and 2,650 of 2,650 events right across 25 stress batches.**
 - "Ground truth was labeled before the pipeline ever ran — these numbers are measured, not claimed."
 
 ## Beat 3 — The Dashboard (1:15–1:50)
@@ -42,7 +43,8 @@ data/samples/bank_statement.csv       (what actually hit the bank)
 **Run:** `.venv\Scripts\python run_dev.py` → open `http://localhost:5173`
 
 **Say:**
-- "The stats panel reads straight from the Supabase audit trail — the same numbers, nothing hand-typed."
+- "The stats panel reads straight from the Supabase audit trail — the same numbers, nothing hand-typed. If the database is down, the dashboard says so instead of pretending."
+- Optional: **Upload → Use sample data** runs the whole loop live in the browser.
 - "94.2% of events auto-matched across three sources. The industry benchmark for rules-only matching is 40–60%."
 
 ## Beat 4 — Honest Exceptions (1:50–2:30)
@@ -53,6 +55,8 @@ data/samples/bank_statement.csv       (what actually hit the bank)
 - "Here's the part most demos hide: what the system could NOT resolve."
 - "Two chargeback events. The ledger order has no normal settlement — it has a reversal. The engine correctly refuses to auto-pair it, and the Exception Explainer agent explains WHY with citations: it looked up the transaction with a tool call, retrieved our chargeback policy from the vector store, and produced this plain-English explanation with a suggested resolution."
 - "This is the difference between detection and explanation — and we prove both on a held-out batch, including our own failure cases."
+
+**Do:** click **Resolve** on a chargeback, pick a decision, add a note, save. "The human decision is appended to the same audit trail. The original record stays untouched."
 
 ## Beat 5 — The Copilot (2:30–3:00)
 
@@ -76,6 +80,7 @@ What is the total fee for order led_order_ad3wrdhw9re2q6 and how is it calculate
 | Symptom | Fallback |
 |---|---|
 | Copilot reply is an error message | Say: "free-tier API hiccup — the retry layer usually absorbs it; notice it degrades gracefully instead of crashing" and ask a second question |
-| Stats panel shows an error | The audit trail needs one prior `run_eval.py` run — run it, click Refresh |
+| Stats panel shows an error | There is no run yet: use **Upload → Use sample data**, or run `run_eval.py` and click Refresh |
+| Banner says the run is not in the audit log | Supabase is unreachable (often a paused free project). Everything else still works; the banner is the honest behavior |
 | `run_dev.py` port conflict | Backend on :8000, frontend on :5173 — free the ports or use `docker compose up` |
 | Everything fails | `eval_report.md` at the repo root contains the full measured evaluation, including the honest exception list — walk the judges through it |

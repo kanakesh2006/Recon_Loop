@@ -7,6 +7,12 @@ into one canonical schema is the job of `backend/ingestion/`.
 All money columns are **rupees with 2 decimal places** (e.g. `1234.50`). Ingestors convert to
 **paise (integer-valued Decimal, ×100)** — see `backend/ingestion/canonical.py`.
 
+Real exports vary, so ingestion also accepts common header alternatives (for example `narration` for
+`description`, `utr` for `utr_number`, `withdrawal`/`deposit` for `debit`/`credit`), any letter case,
+a UTF-8 BOM or Windows-1252 encoding, and dates such as `14/07/2026` or `14-Jul-2026`. The full list is
+`_ALIASES` in `backend/ingestion/common.py`. Unusable rows are skipped and reported, never dropped
+silently.
+
 ---
 
 ## 1. Internal Ledger — `internal_ledger.csv`
@@ -85,3 +91,7 @@ Produced by the generator, consumed by `data/validate_ground_truth.py` and the e
 
 With default `--count 60`: 60 clean + 26 edge-case events = **86 ground-truth events**
 (88 ledger rows, 83 settlement rows, 79 bank rows).
+
+`--stress` adds breaks where every identifier agrees but the money does not (short settlements, fee
+overcharges, gross mismatches, missing or short bank credits). The evaluation uses it for its robustness
+section; the default batch is unaffected.

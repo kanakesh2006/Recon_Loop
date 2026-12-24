@@ -4,7 +4,7 @@
 
 **Razorpay AI Buildathon | Track 04: AI Finance Controller**
 
-ReconLoop closes a complete finance operations loop end to end. It ingests order, settlement, and bank data across distinct formats, auto-matches them using a tiered rules and fuzzy matching engine, and goes beyond traditional reconciliation tools by providing RAG-grounded AI explanations for why exceptions occur. Finance teams can investigate breaks conversationally via voice or text, while every decision is backed by an immutable audit trail.
+ReconLoop closes a complete finance operations loop end to end. It ingests order, settlement, and bank data across distinct formats, auto-matches them using a tiered rules and fuzzy matching engine, and goes beyond traditional reconciliation tools by providing RAG-grounded AI explanations for why exceptions occur. Finance teams can investigate breaks conversationally via voice or text, while every decision is written to an append-only audit trail.
 
 ![ReconLoop System Architecture](architecture.svg)
 
@@ -24,24 +24,28 @@ The core challenge in automated finance operations is **verification capacity**:
 
 ## What ReconLoop Does
 
-1. **Dynamic Ingestion & Auto-Detection**: Drag-and-drop CSV upload supporting Internal Ledgers, Payment Gateways, and Bank Statements. Includes column-pair heuristics for automatic schema recognition with manual category overrides. All currency amounts are normalized to integer paise.
-2. **Tiered Reconciliation Engine**: Runs exact key matching (order ID to transaction reference, UTR extraction) followed by fuzzy matching (amount tolerance bands, sliding date windows, RapidFuzz string matching, and one-to-many bundled payout resolution).
-3. **Confidence-Based Routing**: Categorizes transactions into auto-matched, needs review, or exception buckets. Every result is persisted to an immutable Supabase audit log.
-4. **Root-Cause Exception Explainer**: Powered by a LangGraph ReAct agent that cross-references breaks against policy documents (fee schedules, chargebacks, settlement delays). Generates cited explanations alongside an **AI Confidence Score** for risk-aware decision making.
-5. **Conversational Copilot (Voice & Text)**: Interactive assistant for querying settlement data ("Why is order #4521 short?"). Integrated with the Web Speech API for hands-free voice dictation.
-6. **Resilient Streaming Architecture**: Real-time progress updates via Server-Sent Events (SSE) featuring automatic exponential backoff and rate-limit fallbacks.
+1. **Ingestion & Auto-Detection**: Drag-and-drop upload for Internal Ledger, Gateway Settlement and Bank Statement CSVs. The API detects each file's type and missing columns, accepts common header variants, encodings and date formats, and reports every row it had to skip. You can correct a file's type by hand. All amounts are normalized to integer paise.
+2. **Tiered Reconciliation Engine**: Exact key matching (order ID to transaction reference, UTR extraction), then fuzzy matching (amount tolerance, date windows, RapidFuzz reference similarity, bundled payouts). A matching ID is not enough: order amount, gateway fee, GST and bank credit are checked against each other, so a short settlement or an overcharged fee is flagged.
+3. **Confidence-Based Routing**: Every order ends up auto-matched, in review, or as an exception. Decisions are persisted to Supabase, where database triggers reject updates and deletes.
+4. **Root-Cause Explainer**: Each open item gets a diagnosed root cause, the amount at stake, a suggested action and a policy reference. A LangGraph ReAct agent then writes a cited explanation with a **confidence score** for the largest breaks. Items are labelled as explained by AI or by rules.
+5. **Human Resolution**: Reviewers approve, correct, write off or escalate an item from the dashboard. Each decision is appended to the audit trail; the original record is never changed.
+6. **Conversational Copilot (Voice & Text)**: Ask about the batch that was just processed ("Why is order #4521 short?"). Voice input uses the Web Speech API.
+7. **Streaming Progress**: Server-Sent Events, with a polling fallback if the stream drops.
 
 ## Measured Results (Held-out 86-event labeled batch, seed 42)
 
 | Metric | Result |
 |---|---|
 | Auto-match rate | **94.2%** (81/86 events, event-level) |
-| Routing accuracy | **100%** (all events correctly categorized into expected buckets) |
-| Honest exceptions | **2** chargeback events (flagged, cited, and explained without hiding edge cases) |
-| Throughput | **~10,000 events/sec** (86 events in ~8.5 ms) |
+| Routing accuracy | **100%** (every event in its expected bucket) |
+| Exception precision / recall | **100% / 100%** |
+| Link accuracy | **100%** (every auto-match joins the true settlement and bank rows) |
+| Honest exceptions | **2** chargeback events, flagged and explained |
+| Stress test | **2,650/2,650** events routed as expected across 25 other seeds, including breaks where all IDs agree but the money does not |
+| Throughput | about **3,700 events/sec** on the 86-event batch, about **8,600/sec** at 10,000 events (one laptop core) |
 | Edge cases handled | Bundled payouts, partial refunds, rounding drift (₹0.01 to ₹2), duplicate IDs, 3-5 day settlement delays, reference typos, pending orders, chargebacks |
 
-Ground truth datasets were generated before running the evaluation pipeline. Per-category accuracy and unresolved exception lists are fully empirical. See [`eval_report.md`](eval_report.md) for full metrics and methodology.
+Ground truth is fixed before the pipeline runs. The data is synthetic, so these numbers show the engine handles the listed failure modes, not how often each occurs in production. See [`eval_report.md`](eval_report.md) for full metrics and methodology.
 
 ## Tech Stack
 
@@ -51,10 +55,10 @@ Ground truth datasets were generated before running the evaluation pipeline. Per
 | Frontend | React 19 + TypeScript + Vite + Tailwind CSS v4 |
 | Matching Engine | Python, pandas, rapidfuzz (Decimal paise arithmetic) |
 | Audit Trail & DB | Supabase (PostgreSQL) |
-| RAG Vector Store | Pinecone Serverless (768-d, dual-embedding namespaces) |
+| RAG Vector Store | Pinecone Serverless (768-d, dual-embedding namespaces), with keyword search over the bundled policies as fallback |
 | Embeddings | Hugging Face Inference API (`BAAI/bge-base-en-v1.5`, fallback `all-MiniLM-L6-v2`) |
 | Agent Framework | LangChain + LangGraph (ReAct), Groq `openai/gpt-oss-120b` (fallback `openai/gpt-oss-20b`) |
-| Observability | LangSmith tracing |
+| Observability | LangSmith tracing (opt-in) |
 | Synthetic Data | Python + Faker with a hand-authored edge-case injector |
 
 ## Run It Locally
@@ -62,7 +66,7 @@ Ground truth datasets were generated before running the evaluation pipeline. Per
 ### Prerequisites
 
 - Python 3.12+, Node 22+
-- A `.env` at the project root (copy `.env.example` and fill in):
+- Optional: a `.env` at the project root (copy `.env.example` and fill in). Without it, matching, rule-based explanations and the dashboard still work:
 
 ```
 SUPABASE_URL=...
@@ -71,6 +75,10 @@ PINECONE_API_KEY=...
 GROQ_API_KEY=...
 HUGGING_FACE_API_KEY=...
 ```
+
+- For the audit trail: run [`docs/schema.sql`](docs/schema.sql) in the Supabase SQL editor (safe to re-run on an existing project). `SUPABASE_KEY` must be the **service role** key, because the schema enables row level security with no public access. Keep that key on the server.
+
+`.env.example` also lists the optional settings: contracted fee rates, LLM explanation limit, upload size, CORS origins and tracing.
 
 ### Option A: Docker (One Command)
 
@@ -85,13 +93,13 @@ Backend on `:8000`, dashboard on `:5173`.
 ```bash
 # 1. Python dependencies
 python -m venv .venv
-.venv\Scripts\pip install -r requirements.txt        # Windows
-# .venv/bin/pip install -r requirements.txt          # macOS/Linux
+.venv\Scripts\pip install -r requirements-dev.txt    # Windows
+# .venv/bin/pip install -r requirements-dev.txt      # macOS/Linux
 
 # 2. Frontend dependencies
 cd frontend && npm install && cd ..
 
-# 3. Seed the RAG knowledge base (once)
+# 3. Seed the RAG knowledge base (once, and again whenever data/policies changes)
 .venv\Scripts\python backend\agents\vector_store.py data\policies
 
 # 4. Run full evaluation (generates data, matches, explains, uploads audit trail)
@@ -101,16 +109,36 @@ cd frontend && npm install && cd ..
 .venv\Scripts\python run_dev.py
 ```
 
-Open **http://localhost:5173** (API docs at **http://localhost:8000/docs**).
+Open **http://localhost:5173** (API docs at **http://localhost:8000/docs**). To try it without your own files, choose **Upload → Use sample data**.
 
 ### Verification & Tests
 
 ```bash
-.venv\Scripts\python -m pytest tests/                # 121 tests
+.venv\Scripts\python -m pytest                       # 241 tests, no network or keys needed
 .venv\Scripts\python data\validate_ground_truth.py   # ground-truth sanity check
+cd frontend && npm run lint && npm run build         # lint, type-check, bundle
 ```
 
-`backend/eval/run_eval.py` regenerates the labeled batch (seeded, deterministic), reruns the pipeline, recomputes metrics against ground truth, and updates `eval_report.md`.
+`backend/eval/run_eval.py` regenerates the labeled batch (seeded, deterministic), reruns the pipeline, recomputes metrics against ground truth, runs 25 stress batches, and updates `eval_report.md`. Add `--no-llm` or `--no-upload` to skip the external services.
+
+## API
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | Status and which services are configured |
+| `GET /api/stats` | Latest run; `source` says whether it came from Supabase or memory |
+| `GET /api/exceptions?limit&offset` | Open items of the latest run, with resolutions |
+| `POST /api/exceptions/{match_id}/resolve` | Record a human decision |
+| `POST /api/chat` | Copilot, with a `session_id` per conversation |
+| `POST /api/upload/preview` | Detect file types and missing columns |
+| `POST /api/process/start`, `POST /api/process/sample` | Reconcile uploaded files, or the sample batch |
+| `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream` | Job status, polled or streamed |
+
+## Known Limits
+
+- **No authentication.** Anyone who can reach the API can read and resolve items, and reviewer names are self-declared. Put it behind a login before exposing it.
+- Jobs and the offline copy of the latest run live in one server process, so run a single worker.
+- Groq's free tier allows 8,000 tokens a minute. A few copilot questions in a row can hit it; the app says so and recovers.
 
 ## Repository Layout
 
@@ -123,13 +151,14 @@ reconloop/
 │   └── samples/                  # generated raw CSVs + ground_truth.csv
 ├── backend/
 │   ├── ingestion/                # canonical schema + 3 source mappers
-│   ├── matching/                 # exact -> fuzzy -> confidence routing pipeline
+│   ├── matching/                 # exact -> fuzzy -> amount checks -> diagnosis -> routing
 │   ├── agents/                   # Pinecone RAG, LangGraph explainer + copilot
-│   ├── audit/                    # Supabase audit logger (graceful offline mode)
-│   ├── eval/                     # metrics harness, markdown report, CLI runner
-│   └── api/                      # FastAPI endpoints for the dashboard
+│   ├── audit/                    # append-only audit log, run repository, offline fallback
+│   ├── eval/                     # metrics harness, stress batches, report, CLI runner
+│   └── api/                      # FastAPI app: routes, background jobs, schemas
 ├── frontend/                     # React + Tailwind dashboard & chat UI
-├── docs/                         # schemas, demo script, architecture
+├── tests/                        # backend test suite
+├── docs/                         # database schema, raw formats, demo script
 ├── eval_report.md                # generated: full measured evaluation
 └── run_dev.py                    # starts backend + frontend together
 ```
@@ -137,7 +166,7 @@ reconloop/
 ## Design Principles
 
 - **Integer Paise Precision**: All currency operations use integer paise to eliminate floating-point matching errors.
-- **Typed Direction**: Transaction directions are explicitly typed (`payment`, `chargeback`, `refund`) rather than sign-encoded.
+- **Typed Direction**: Transaction directions are explicitly typed (`credit`, `debit`) rather than sign-encoded.
 - **Settlement Bridge**: Settlement records bridge the gap between internal ledgers and bank statements.
-- **Graceful Degradation**: System agents handle API rate limits and missing keys cleanly without crashing.
+- **Graceful Degradation**: Every external service is optional. When one is missing or failing, the app falls back and says so.
 - **Free-Tier Discipline**: Enforces strict rate limiting, exponential backoff, and dual-model fallbacks throughout the agent layer.
