@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -39,6 +40,10 @@ BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 _CHUNK_SIZE_CHARS = 1000
 _CHUNK_OVERLAP_CHARS = 100
 
+# Bad key or no credits: retrying on every search only adds latency.
+_REFUSED_STATUS = {401, 402, 403}
+_REFUSED_PAUSE_SECONDS = 600.0
+
 
 class HuggingFaceDualEmbeddings(Embeddings):
     """LangChain Embeddings over the HF Inference API with model fallback."""
@@ -57,10 +62,11 @@ class HuggingFaceDualEmbeddings(Embeddings):
         self.primary_model = primary_model
         self.fallback_model = fallback_model
         self.active_backend = "bge"
+        self._paused_until = 0.0
 
     @property
     def is_available(self) -> bool:
-        return self.client is not None
+        return self.client is not None and time.monotonic() >= self._paused_until
 
     @staticmethod
     def _extract_vector(raw) -> list[float]:
@@ -98,6 +104,13 @@ class HuggingFaceDualEmbeddings(Embeddings):
                 logger.warning(
                     "Embedding with %s failed (%s); trying fallback", model, exc
                 )
+        response = getattr(last_error, "response", None)
+        if getattr(response, "status_code", None) in _REFUSED_STATUS:
+            self._paused_until = time.monotonic() + _REFUSED_PAUSE_SECONDS
+            logger.warning(
+                "Embedding provider refused the request; pausing it for %d minutes",
+                _REFUSED_PAUSE_SECONDS // 60,
+            )
         raise RuntimeError(f"All embedding models failed; last error: {last_error}")
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:

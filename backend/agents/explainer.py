@@ -34,7 +34,7 @@ _CONFIDENCE = re.compile(r"[\[【]\s*CONFIDENCE:\s*(\d*\.?\d+)\s*[\]】]", re.IG
 SYSTEM_PROMPT = (
     "You are a finance-operations reconciliation expert for ReconLoop. "
     "You explain why reconciliation exceptions occurred, grounded in evidence. "
-    "Always use the search_policy_docs tool to retrieve the relevant policy and "
+    "Always use the search_policy_docs tool, once, to retrieve the relevant policy and "
     "get_transaction for transaction evidence before answering. Explain: "
     "(1) why this break likely occurred, (2) a suggested resolution, and "
     "(3) cite the policy document or transaction records you relied on. "

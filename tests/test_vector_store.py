@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from backend.agents.vector_store import (
     FALLBACK_NAMESPACE,
     INDEX_DIMENSION,
@@ -257,3 +259,27 @@ def test_clearing_a_namespace_that_does_not_exist_yet_is_fine():
     store.index = SimpleNamespace(delete=delete)
 
     assert store.clear_namespaces() is True
+
+
+def test_refused_embeddings_are_not_retried_on_every_search(monkeypatch):
+    calls = []
+
+    class Refusing:
+        def __init__(self, api_key):
+            pass
+
+        def feature_extraction(self, text, model):
+            calls.append(model)
+            error = RuntimeError("402 Payment Required")
+            error.response = SimpleNamespace(status_code=402)
+            raise error
+
+    monkeypatch.setattr("backend.agents.vector_store.InferenceClient", Refusing)
+    embeddings = HuggingFaceDualEmbeddings(api_key="hf-test")
+    with pytest.raises(RuntimeError):
+        embeddings.embed_query("fees")
+
+    assert len(calls) == 2
+    assert not embeddings.is_available
+    embeddings._paused_until = 0.0
+    assert embeddings.is_available

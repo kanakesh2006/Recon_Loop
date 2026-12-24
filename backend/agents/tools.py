@@ -10,8 +10,10 @@ from __future__ import annotations
 import logging
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from typing import Annotated
 
 from langchain_core.tools import tool
+from langgraph.prebuilt import InjectedState
 
 from backend.agents.policy_search import search_policy_files
 from backend.ingestion.canonical import CanonicalTransaction
@@ -24,6 +26,8 @@ logger = logging.getLogger(__name__)
 
 _MAX_LISTED = 15
 _MAX_FIELD_CHARS = 200
+_MAX_POLICY_SEARCHES = 2  # models reword a fruitless search forever if allowed to
+_POLICY_PASSAGES = 2  # each is up to 1,000 characters of a small per-minute token quota
 
 
 @dataclass(frozen=True)
@@ -264,21 +268,43 @@ def get_fee_schedule() -> str:
 
 
 @tool
-def search_policy_docs(query: str) -> str:
-    """Search the reconciliation policy knowledge base (fees, chargebacks, delays, mismatches)."""
+def search_policy_docs(
+    query: str,
+    messages: Annotated[list | None, InjectedState("messages")] = None,
+) -> str:
+    """Search the reconciliation policies (fees, chargebacks, delays, mismatches).
+
+    Returns the closest passages. If they do not cover the question, the policies do not
+    either: rewording the search will not help.
+    """
+    if _searches_this_turn(messages or []) >= _MAX_POLICY_SEARCHES:
+        return (
+            "Search limit reached. Answer now from the passages you already have; if "
+            "they do not cover the question, say the policies do not cover it."
+        )
     try:
-        results = get_vector_store().search(query, top_k=4)
+        results = get_vector_store().search(query, top_k=_POLICY_PASSAGES)
     except Exception as exc:
         logger.warning("semantic policy search failed: %s", exc)
         results = []
     # A seeded index always returns its nearest chunks, so empty means unavailable.
-    results = results or search_policy_files(query)
+    results = results or search_policy_files(query, top_k=_POLICY_PASSAGES)
     if not results:
         return "No policy documents found for that query."
     return "\n\n---\n\n".join(
         f"[{result['source']} | {_relevance(result)}]\n{result['text']}"
         for result in results
     )
+
+
+def _searches_this_turn(messages: list) -> int:
+    """Policy searches already answered since the user last spoke."""
+    count = 0
+    for message in reversed(messages):
+        if message.type == "human":
+            break
+        count += message.type == "tool" and message.name == search_policy_docs.name
+    return count
 
 
 def _relevance(result: dict) -> str:

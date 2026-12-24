@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 from factories import bank_txn, ledger_txn, settlement_txn
+from langchain_core.messages import HumanMessage, ToolMessage
 
 from backend.agents import tools
 from backend.agents.policy_search import search_policy_files
@@ -108,6 +109,23 @@ def test_search_policy_docs_empty_results():
 )
 def test_keyword_search_ranks_the_right_policy_first(query, source):
     assert search_policy_files(query)[0]["source"] == source
+
+
+def test_policy_search_is_capped_per_question():
+    found = ToolMessage("passage", name="search_policy_docs", tool_call_id="1")
+    asked = HumanMessage("How long do we have?")
+
+    def search(messages):
+        return search_policy_docs.invoke({"query": "chargeback", "messages": messages})
+
+    tools.set_vector_store(SimpleNamespace(search=lambda query, top_k=4: []))
+    try:
+        assert "chargeback_policy.md" in search([asked, found])
+        assert "Search limit reached" in search([asked, found, found])
+        assert "chargeback_policy.md" in search([asked, found, found, asked])
+    finally:
+        tools.set_vector_store(None)
+    assert "messages" not in search_policy_docs.tool_call_schema.model_fields
 
 
 def test_policy_search_falls_back_to_the_bundled_files():
