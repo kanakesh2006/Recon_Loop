@@ -51,7 +51,7 @@ def assemble_three_way_matches(
                 build_match_record(
                     txn_ids=_ordered_txn_ids(sb.txn_ids),
                     match_stage=sb.match_stage,
-                    confidence_score=TWO_WAY_CONFIDENCE,
+                    confidence_score=min(TWO_WAY_CONFIDENCE, sb.confidence_score),
                     rule_or_model=sb.rule_or_model,
                     status="needs_review",
                     details=dict(sb.details),
@@ -87,7 +87,7 @@ def assemble_three_way_matches(
             build_match_record(
                 txn_ids=_ordered_txn_ids(ls.txn_ids),
                 match_stage=ls.match_stage,
-                confidence_score=TWO_WAY_CONFIDENCE,
+                confidence_score=min(TWO_WAY_CONFIDENCE, ls.confidence_score),
                 rule_or_model=ls.rule_or_model,
                 status="needs_review",
                 details=dict(ls.details),

@@ -1,22 +1,31 @@
-"""Small matching utilities: UTR extraction and amount/date diff helpers."""
+"""Small matching utilities: UTR extraction, amount/date diffs, rupee formatting."""
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
+
+_UTR_TOKEN = re.compile(r"[A-Za-z0-9]{12,30}")
 
 
 def extract_utr(bank_reference: str) -> str | None:
     """Extract the UTR from a bank reference like 'NEFT/{utr}/RZPPAYOUT'.
 
-    Splits on '/' and takes the second segment; returns the whole string when
-    no '/' is present; returns None for empty input.
+    Slash-delimited references use the second segment. Other layouts
+    ('NEFT-{utr}-RAZORPAY') use the token with the most digits that is long enough
+    to be a UTR; failing that, the whole string is returned.
     """
     value = (bank_reference or "").strip()
     if not value:
         return None
     parts = value.split("/")
-    return parts[1] if len(parts) > 1 and parts[1] else value
+    if len(parts) > 1 and parts[1].strip():
+        return parts[1].strip()
+    tokens = [t for t in _UTR_TOKEN.findall(value) if sum(map(str.isdigit, t)) >= 8]
+    if tokens:
+        return max(tokens, key=lambda token: sum(map(str.isdigit, token)))
+    return value
 
 
 def amount_diff_paise(a: Decimal, b: Decimal) -> Decimal:
@@ -25,3 +34,7 @@ def amount_diff_paise(a: Decimal, b: Decimal) -> Decimal:
 
 def date_diff_days(d1: date, d2: date) -> int:
     return abs((d1 - d2).days)
+
+
+def rupees(paise: Decimal | int) -> str:
+    return f"₹{Decimal(paise) / 100:,.2f}"

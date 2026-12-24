@@ -27,12 +27,16 @@ def _write(tmp_path, text, encoding="utf-8"):
 
 
 def test_excel_bom_does_not_hide_the_first_column(tmp_path):
-    path = _write(tmp_path, LEDGER + "o1,A,10.00,INR,2026-07-01,completed\n", "utf-8-sig")
+    path = _write(
+        tmp_path, LEDGER + "o1,A,10.00,INR,2026-07-01,completed\n", "utf-8-sig"
+    )
     assert [t.reference for t in ingest_ledger(path)] == ["o1"]
 
 
 def test_windows_1252_file_is_readable(tmp_path):
-    path = _write(tmp_path, LEDGER + "o1,José,10.00,INR,2026-07-01,completed\n", "cp1252")
+    path = _write(
+        tmp_path, LEDGER + "o1,José,10.00,INR,2026-07-01,completed\n", "cp1252"
+    )
     assert ingest_ledger(path)[0].counterparty == "José"
 
 
@@ -106,7 +110,8 @@ def test_to_paise(raw, expected):
 
 
 @pytest.mark.parametrize(
-    "raw", ["2026-07-05", "05/07/2026", "05-07-2026", "5 Jul 2026", "2026-07-05T10:30:00"]
+    "raw",
+    ["2026-07-05", "05/07/2026", "05-07-2026", "5 Jul 2026", "2026-07-05T10:30:00"],
 )
 def test_parse_date_formats(raw):
     assert parse_date(raw).isoformat() == "2026-07-05"

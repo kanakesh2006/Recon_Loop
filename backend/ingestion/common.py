@@ -14,6 +14,7 @@ import sys
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from pathlib import Path
 from typing import Iterator, Literal
 
@@ -217,6 +218,7 @@ def read_source(
         yield reader.line_num, {**original, **canonical}
 
 
+@lru_cache(maxsize=4096)  # statements repeat a few dates across thousands of rows
 def parse_date(raw: str | None) -> date | None:
     """Parse common statement date formats (day-first for numeric dates)."""
     value = (raw or "").strip()

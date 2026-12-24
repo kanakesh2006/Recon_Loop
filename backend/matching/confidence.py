@@ -52,7 +52,7 @@ def route_matches(
                     details={"reason": "order not settled yet"},
                 )
             )
-        elif "#" in led.txn_id:
+        elif led.is_duplicate:
             needs_review.append(
                 build_match_record(
                     txn_ids=[led.txn_id],

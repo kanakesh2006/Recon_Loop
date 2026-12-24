@@ -2,7 +2,7 @@
 
 Ledger <-> Settlement joins on `reference` (order_id = txn_ref). Amounts are
 NOT compared here: ledger amounts are gross, settlement amounts are net of
-fees, so a difference is expected. Settlement <-> Bank joins on UTR (extracted
+fees, so a difference is expected (amounts.py verifies it once chains are built). Settlement <-> Bank joins on UTR (extracted
 from the bank reference string); amounts must be equal for a 1:1 match.
 """
 
@@ -28,7 +28,9 @@ def sb_types_compatible(
     settlement: CanonicalTransaction, bank: CanonicalTransaction
 ) -> bool:
     """Bank credits (payment) settle payments and (net-of-refund) refunds.
-    Bank debits pair with chargeback reversals."""
+    Bank debits pair with chargeback reversals. Money must move the same way."""
+    if settlement.direction != bank.direction:
+        return False
     if bank.txn_type == "payment":
         return settlement.txn_type in ("payment", "refund")
     if bank.txn_type == "chargeback":
@@ -96,25 +98,28 @@ def exact_match_settlement_bank(
     Bundled payouts (N settlements sharing one UTR, one summed bank credit)
     fail the 1:1 amount check and stay unconsumed for the bundled matcher.
     """
-    bank_by_utr: dict[str, CanonicalTransaction] = {}
+    bank_by_utr: dict[str, list[CanonicalTransaction]] = defaultdict(list)
     for bank in bank_txns:
         utr = extract_utr(bank.reference)
         if utr:
-            bank_by_utr[utr] = bank
+            bank_by_utr[utr].append(bank)
 
     matches: list[MatchRecord] = []
     matched_bank_ids: set[str] = set()
     unmatched_settlements: list[CanonicalTransaction] = []
 
     for settlement in settlements:
-        utr = settlement_utr(settlement)
-        bank = bank_by_utr.get(utr) if utr else None
-        if (
-            bank is not None
-            and bank.txn_id not in matched_bank_ids
-            and settlement.amount == bank.amount
-            and sb_types_compatible(settlement, bank)
-        ):
+        bank = next(
+            (
+                candidate
+                for candidate in bank_by_utr.get(settlement_utr(settlement), [])
+                if candidate.txn_id not in matched_bank_ids
+                and settlement.amount == candidate.amount
+                and sb_types_compatible(settlement, candidate)
+            ),
+            None,
+        )
+        if bank is not None:
             matched_bank_ids.add(bank.txn_id)
             matches.append(
                 build_match_record(
