@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from langchain_core.tools import tool
 
+from backend.agents.policy_search import search_policy_files
 from backend.ingestion.canonical import CanonicalTransaction
 from backend.matching.amounts import FeeSchedule
 from backend.matching.match_record import MatchRecord
@@ -268,14 +269,21 @@ def search_policy_docs(query: str) -> str:
     try:
         results = get_vector_store().search(query, top_k=4)
     except Exception as exc:
-        logger.warning("policy search failed: %s", exc)
-        return "Policy search unavailable right now."
+        logger.warning("semantic policy search failed: %s", exc)
+        results = []
+    # A seeded index always returns its nearest chunks, so empty means unavailable.
+    results = results or search_policy_files(query)
     if not results:
         return "No policy documents found for that query."
     return "\n\n---\n\n".join(
-        f"[{result['source']} | relevance {result['score']:.2f}]\n{result['text']}"
+        f"[{result['source']} | {_relevance(result)}]\n{result['text']}"
         for result in results
     )
+
+
+def _relevance(result: dict) -> str:
+    score = result.get("score")
+    return "keyword match" if score is None else f"relevance {score:.2f}"
 
 
 EXPLAINER_TOOLS = [

@@ -1,8 +1,10 @@
 from types import SimpleNamespace
 
+import pytest
 from factories import bank_txn, ledger_txn, settlement_txn
 
 from backend.agents import tools
+from backend.agents.policy_search import search_policy_files
 from backend.agents.tools import (
     get_fee_schedule,
     get_transaction,
@@ -89,24 +91,36 @@ def test_search_policy_docs_formats_results():
 def test_search_policy_docs_empty_results():
     tools.set_vector_store(SimpleNamespace(search=lambda query, top_k=4: []))
     try:
-        output = search_policy_docs.invoke({"query": "obscure topic"})
+        output = search_policy_docs.invoke({"query": "qqqq zzzz"})
     finally:
         tools.set_vector_store(None)
 
     assert "No policy documents found" in output
 
 
-def test_search_policy_docs_store_failure_degrades():
+@pytest.mark.parametrize(
+    ("query", "source"),
+    [
+        ("what fees does the gateway charge", "fee_schedule.md"),
+        ("settlement delayed over a bank holiday", "settlement_delays.md"),
+        ("duplicate ledger entry", "amount_mismatches.md"),
+    ],
+)
+def test_keyword_search_ranks_the_right_policy_first(query, source):
+    assert search_policy_files(query)[0]["source"] == source
+
+
+def test_policy_search_falls_back_to_the_bundled_files():
     def boom(query, top_k=4):
         raise RuntimeError("offline")
 
     tools.set_vector_store(SimpleNamespace(search=boom))
     try:
-        output = search_policy_docs.invoke({"query": "anything"})
+        output = search_policy_docs.invoke({"query": "how long do chargebacks take"})
     finally:
         tools.set_vector_store(None)
 
-    assert "Policy search unavailable" in output
+    assert output.startswith("[chargeback_policy.md | keyword match]")
 
 
 def _active_batch(tmp_path):
