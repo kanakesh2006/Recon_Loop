@@ -1,0 +1,14 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = [
+    "ignore:create_react_agent has been moved",
+    "ignore:Using `httpx` with `starlette.testclient`",
+]
+
+[tool.black]
+target-version = ["py312"]
+
+[tool.isort]
+profile = "black"
+# run_eval.py must extend sys.path before importing the backend package.
+skip = ["backend/eval/run_eval.py"]

@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -63,8 +64,10 @@ def main() -> int:
         print("  backend:  http://localhost:8000  (API docs at /docs)")
         print("  frontend: http://localhost:5173")
         print("Press Ctrl+C to stop both.")
-        for process in processes:
-            process.wait()
+        while all(process.poll() is None for process in processes):
+            time.sleep(0.5)
+        print("\nOne of the servers stopped; shutting down the other...")
+        return 1
     except KeyboardInterrupt:
         print("\nShutting down both servers...")
     finally:
