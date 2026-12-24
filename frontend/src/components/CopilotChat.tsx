@@ -75,7 +75,7 @@ export default function CopilotChat({ input, onInputChange }: CopilotChatProps) 
         {messages.map(({ id, role, content }) => (
           <div
             key={id}
-            className={`w-fit max-w-[90%] rounded-lg px-3.5 py-2.5 text-sm leading-relaxed break-words ${BUBBLES[role]}`}
+            className={`w-fit max-w-[90%] rounded-lg px-3.5 py-2.5 text-sm leading-relaxed ${BUBBLES[role]}`}
           >
             {role === "copilot" ? (
               <div className="markdown">

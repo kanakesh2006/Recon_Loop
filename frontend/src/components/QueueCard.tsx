@@ -37,7 +37,6 @@ export default function QueueCard({ item, onResolved, onAsk }: QueueCardProps) {
         {details.explanation_source === "llm" &&
           item.explanation_confidence !== null &&
           ` · confidence ${formatPercent(item.explanation_confidence)}`}
-        {details.policy && ` · ${details.policy}`}
       </p>
 
       {resolution && (

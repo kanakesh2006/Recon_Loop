@@ -108,7 +108,7 @@ export default function Dashboard({ onUpload }: { onUpload: () => void }) {
   const noRuns = error instanceof ApiError && (error.status === 404 || error.status === 503);
 
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-3">
+    <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
       <div className="min-w-0 space-y-6 lg:col-span-2">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>

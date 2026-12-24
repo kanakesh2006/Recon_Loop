@@ -16,7 +16,7 @@ export default function App() {
   return (
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-50 border-b border-line bg-panel">
-        <div className="mx-auto flex max-w-7xl items-center gap-4 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3 sm:gap-4 sm:px-6">
           <a href="#home" className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary p-2 text-on-primary">
               <svg
@@ -31,7 +31,7 @@ export default function App() {
               </svg>
             </span>
             <span>
-              <span className="block text-xl font-bold">ReconLoop</span>
+              <span className="block text-xl font-bold max-sm:sr-only">ReconLoop</span>
               <span className="hidden text-xs text-muted md:block">
                 Multi-source reconciliation · explainable exceptions · audited decisions
               </span>

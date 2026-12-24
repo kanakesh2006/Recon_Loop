@@ -88,7 +88,7 @@
 
 @layer base {
   body {
-    @apply bg-page text-ink antialiased;
+    @apply bg-page wrap-break-word text-ink antialiased;
   }
 
   button:not(:disabled),
@@ -124,7 +124,7 @@
   }
 
   .markdown {
-    @apply space-y-2 break-words;
+    @apply space-y-2;
   }
 
   .markdown ul {
