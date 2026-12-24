@@ -188,6 +188,17 @@ def parse_csv(content: bytes) -> tuple[list[str], list[list[str]]]:
     return [header.strip() for header in rows[0]], rows[1:]
 
 
+def check_columns(source: Source, headers: list[str]) -> None:
+    """Raise IngestionError, naming the likely mix-up, if required columns are absent."""
+    missing = missing_columns(source, headers)
+    if missing:
+        hint = detect_source(headers)
+        suffix = f" (it looks like a {hint} file)" if hint and hint != source else ""
+        raise IngestionError(
+            f"{source} file is missing required column(s): {', '.join(missing)}{suffix}"
+        )
+
+
 def read_source(
     csv_path: str, source: Source, report: IngestionReport
 ) -> Iterator[tuple[int, dict]]:
@@ -202,13 +213,7 @@ def read_source(
 
     reader = csv.DictReader(io.StringIO(decode_csv(path.read_bytes()), newline=""))
     headers = [header for header in (reader.fieldnames or []) if header]
-    missing = missing_columns(source, headers)
-    if missing:
-        hint = detect_source(headers)
-        suffix = f" (it looks like a {hint} file)" if hint and hint != source else ""
-        raise IngestionError(
-            f"{source} file is missing required column(s): {', '.join(missing)}{suffix}"
-        )
+    check_columns(source, headers)
 
     columns = resolve_columns(source, headers)
     for row in reader:

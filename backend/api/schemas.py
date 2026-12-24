@@ -1,0 +1,110 @@
+"""Request and response models for the HTTP API."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from backend.audit.repository import ResolutionAction
+
+DataSource = Literal["supabase", "memory"]
+
+
+class HealthResponse(BaseModel):
+    status: str
+    version: str
+    timestamp: str
+    audit_configured: bool
+    llm_configured: bool
+
+
+class StatsResponse(BaseModel):
+    run_id: str
+    started_at: str | None = None
+    seed: int | None = None
+    total_events: int
+    auto_matched_count: int
+    review_count: int
+    exception_count: int
+    match_rate: float
+    processing_time_ms: float
+    source: DataSource
+
+
+class Resolution(BaseModel):
+    action: ResolutionAction
+    note: str = ""
+    resolved_by: str = ""
+    resolved_at: str
+
+
+class QueueItem(BaseModel):
+    match_id: str
+    txn_ids: list[str]
+    match_stage: str
+    confidence_score: float
+    status: Literal["exception", "needs_review"]
+    rule_or_model: str
+    explanation: str | None = ""
+    explanation_confidence: float | None = None
+    details: dict = Field(default_factory=dict)
+    resolution: Resolution | None = None
+
+
+class QueueResponse(BaseModel):
+    exceptions: list[QueueItem]
+    total: int
+    run_id: str
+    source: DataSource
+
+
+class ResolveRequest(BaseModel):
+    action: ResolutionAction
+    note: str = Field(default="", max_length=1000)
+    resolved_by: str = Field(default="", max_length=100)
+
+
+class ResolveResponse(Resolution):
+    match_id: str
+    persisted: bool
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(max_length=2000)
+    session_id: str | None = Field(
+        default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"
+    )
+
+
+class ChatResponse(BaseModel):
+    reply: str
+
+
+class FilePreview(BaseModel):
+    filename: str
+    detected_type: Literal["ledger", "settlement", "bank"] | None
+    missing_columns: dict[str, list[str]]
+    headers: list[str]
+    row_count: int
+    size: int
+    error: str | None = None
+
+
+class PreviewResponse(BaseModel):
+    files: list[FilePreview]
+
+
+class JobResponse(BaseModel):
+    job_id: str
+    status: str
+    message: str
+
+
+class JobStatusResponse(BaseModel):
+    job_id: str
+    status: Literal["pending", "processing", "completed", "failed"]
+    progress: int
+    message: str
+    result: dict | None = None
+    error: str | None = None
