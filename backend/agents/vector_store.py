@@ -168,13 +168,19 @@ class VectorStore:
             else FALLBACK_NAMESPACE
         )
 
-    def upsert_texts(self, docs: list[dict]) -> int:
-        """Upsert [{"id", "text", "metadata"}]; returns count written (0 on failure)."""
+    def upsert_texts(self, docs: list[dict], replace: bool = False) -> int:
+        """Upsert [{"id", "text", "metadata"}]; returns count written (0 on failure).
+
+        With `replace`, existing vectors are cleared first, but only once the new
+        embeddings are in hand, so a failed reseed never empties the knowledge base.
+        """
         if not self.is_connected or not self.embeddings.is_available or not docs:
             return 0
         try:
             vectors = self.embeddings.embed_documents([d["text"] for d in docs])
             namespace = self._namespace()
+            if replace:
+                self.clear_namespaces()
             items = [
                 (doc["id"], vector, {**doc.get("metadata", {}), "text": doc["text"]})
                 for doc, vector in zip(docs, vectors)
@@ -217,15 +223,18 @@ class VectorStore:
         """Delete every vector in both managed namespaces (for clean reseeds)."""
         if not self.is_connected:
             return False
-        try:
-            for namespace in (PRIMARY_NAMESPACE, FALLBACK_NAMESPACE):
+        for namespace in (PRIMARY_NAMESPACE, FALLBACK_NAMESPACE):
+            try:
                 self.index.delete(delete_all=True, namespace=namespace)
-            return True
-        except Exception as exc:
-            logger.warning("Pinecone namespace clear failed: %s", exc)
-            return False
+            except Exception as exc:
+                # Pinecone answers 404 for a namespace nothing was written to yet.
+                if getattr(exc, "status", getattr(exc, "status_code", None)) == 404:
+                    continue
+                logger.warning("Pinecone namespace clear failed: %s", exc)
+                return False
+        return True
 
-    def seed_from_directory(self, policies_dir: str) -> int:
+    def seed_from_directory(self, policies_dir: str, replace: bool = False) -> int:
         """Chunk and upsert every .md file in the directory; returns chunks written."""
         path = Path(policies_dir)
         if not path.exists():
@@ -242,7 +251,7 @@ class VectorStore:
                         "metadata": {"source": md_file.name, "chunk": chunk_index},
                     }
                 )
-        return self.upsert_texts(docs)
+        return self.upsert_texts(docs, replace=replace)
 
 
 if __name__ == "__main__":
@@ -264,7 +273,8 @@ if __name__ == "__main__":
     if not store.embeddings.is_available:
         print("HUGGING_FACE_API_KEY not configured - cannot embed documents")
         raise SystemExit(1)
-    if store.clear_namespaces():
-        print("Cleared existing namespaces for a clean reseed")
-    written = store.seed_from_directory(policies)
+    written = store.seed_from_directory(policies, replace=True)
+    if not written:
+        print("Seeding failed - the existing knowledge base was left as it was")
+        raise SystemExit(1)
     print(f"Seeded {written} chunks from {policies} (namespace={store._namespace()})")

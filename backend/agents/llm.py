@@ -1,42 +1,59 @@
 """Shared LLM plumbing for ReconLoop agents: model fallback, rate limiting, retries.
 
-Free-tier discipline: primary/fallback Groq models, a strict minimum interval
-between LLM calls, and exponential backoff on failures. Never raises past the
-agent boundary — callers degrade gracefully.
+Free-tier discipline: primary/fallback Groq models, a minimum interval between
+calls, and backoff bounded by both attempts and wall-clock time. Failures surface
+as LLMUnavailableError so each agent can degrade in its own words.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import time
 import re
+import threading
+import time
 
 from dotenv import load_dotenv
 
-# Force disable LangSmith tracing to prevent 403 Forbidden spam on multipart ingest
-os.environ["LANGCHAIN_TRACING_V2"] = "false"
+from backend.config import env_bool
 
 logger = logging.getLogger(__name__)
+
+# Traces contain transaction data, so sending them to LangSmith is an explicit choice.
+os.environ["LANGCHAIN_TRACING_V2"] = (
+    "true" if env_bool("RECONLOOP_TRACING") else "false"
+)
 
 PRIMARY_LLM_MODEL = "openai/gpt-oss-120b"
 FALLBACK_LLM_MODEL = "openai/gpt-oss-20b"
 DEFAULT_MIN_INTERVAL_SECONDS = 2.5
+REQUEST_TIMEOUT_SECONDS = 30
+_PERMANENT_STATUS = {400, 401, 403, 404, 413, 422}
+_RETRY_AFTER = re.compile(r"try again in (?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?", re.I)
+
+
+class LLMUnavailableError(RuntimeError):
+    """The model could not produce an answer within the retry budget."""
 
 
 class RateLimiter:
-    """Enforces a minimum interval between successive LLM calls."""
+    """Enforces a minimum interval between successive LLM calls, across threads."""
 
     def __init__(self, min_interval_seconds: float = DEFAULT_MIN_INTERVAL_SECONDS):
         self.min_interval = min_interval_seconds
         self._last_call = 0.0
+        self._lock = threading.Lock()
 
     def wait(self) -> None:
-        elapsed = time.monotonic() - self._last_call
-        remaining = self.min_interval - elapsed
-        if remaining > 0:
-            time.sleep(remaining)
-        self._last_call = time.monotonic()
+        with self._lock:
+            remaining = self.min_interval - (time.monotonic() - self._last_call)
+            if remaining > 0:
+                time.sleep(remaining)
+            self._last_call = time.monotonic()
+
+
+# The explainer and copilot spend the same Groq quota, so they share one limiter.
+SHARED_LIMITER = RateLimiter()
 
 
 def groq_api_key() -> str:
@@ -52,52 +69,74 @@ def build_llm():
     try:
         from langchain_groq import ChatGroq
 
-        primary = ChatGroq(model=PRIMARY_LLM_MODEL, temperature=0, max_retries=0)
-        fallback = ChatGroq(model=FALLBACK_LLM_MODEL, temperature=0, max_retries=0)
+        primary, fallback = (
+            ChatGroq(
+                model=model,
+                temperature=0,
+                max_retries=0,
+                timeout=REQUEST_TIMEOUT_SECONDS,
+            )
+            for model in (PRIMARY_LLM_MODEL, FALLBACK_LLM_MODEL)
+        )
         return primary.with_fallbacks([fallback])
     except Exception as exc:
         logger.warning("LLM initialization failed (%s) - agents degraded", exc)
         return None
 
 
-class FakeMessage:
-    def __init__(self, content):
-        self.content = content
+def _is_retryable(exc: Exception) -> bool:
+    if type(exc).__name__ == "GraphRecursionError":
+        return False
+    if "tool_use_failed" in str(exc):  # a malformed tool call is worth another try
+        return True
+    return getattr(exc, "status_code", None) not in _PERMANENT_STATUS
+
+
+def _retry_delay(exc: Exception, attempt: int) -> float:
+    """Honor the wait Groq asks for, else back off exponentially."""
+    match = _RETRY_AFTER.search(str(exc))
+    if match and any(match.groups()):
+        return int(match.group(1) or 0) * 60 + float(match.group(2) or 0) + 1.0
+    return 2.0**attempt
 
 
 def invoke_with_retry(
-    agent, payload: dict, config: dict | None = None, max_attempts: int = 10
-):
-    """Invoke a LangGraph agent with smart backoff on transient failures and rate limits."""
-    attempt = 0
-    delay = 2.0
-    while True:
+    agent,
+    payload: dict,
+    config: dict | None = None,
+    max_attempts: int = 4,
+    budget_seconds: float = 60.0,
+) -> str:
+    """Invoke a LangGraph agent and return the text of its final message.
+
+    Raises LLMUnavailableError on permanent errors, or once another attempt would
+    not fit in the budget.
+    """
+    deadline = time.monotonic() + budget_seconds
+    for attempt in range(1, max_attempts + 1):
         try:
-            if config is not None:
-                return agent.invoke(payload, config=config)
-            return agent.invoke(payload)
-        except Exception as exc:
-            attempt += 1
-            if attempt >= max_attempts:
-                logger.warning("LLM max retries reached. Failing gracefully.")
-                return {"messages": [FakeMessage("Automated explanation unavailable due to rate limits.")]}
-            
-            # Try to extract exact wait time from Groq rate limit errors
-            wait_time = delay * (2 ** (attempt - 1))
-            error_str = str(exc)
-            match = re.search(r"Please try again in (\d+\.\d+)s", error_str)
-            if match:
-                try:
-                    wait_time = float(match.group(1)) + 1.0 # 1s buffer
-                except ValueError:
-                    pass
-                    
-            sleep_seconds = min(wait_time, 65.0)
-            logger.warning(
-                "LLM call failed (%s); retry %d/%d in %.1fs",
-                "RateLimit" if "429" in error_str else "Error",
-                attempt,
-                max_attempts - 1,
-                sleep_seconds,
+            result = (
+                agent.invoke(payload, config=config)
+                if config is not None
+                else agent.invoke(payload)
             )
-            time.sleep(sleep_seconds)
+            messages = result.get("messages") or []
+            content = messages[-1].content if messages else ""
+            text = content if isinstance(content, str) else str(content)
+            if text.strip():
+                return text.strip()
+            raise LLMUnavailableError("model returned an empty answer")
+        except LLMUnavailableError:
+            raise
+        except Exception as exc:
+            delay = _retry_delay(exc, attempt)
+            if (
+                not _is_retryable(exc)
+                or attempt == max_attempts
+                or time.monotonic() + delay > deadline
+            ):
+                logger.warning("LLM call failed after %d attempt(s): %s", attempt, exc)
+                raise LLMUnavailableError(type(exc).__name__) from exc
+            logger.info("LLM call failed (%s); retrying in %.1fs", exc, delay)
+            time.sleep(delay)
+    raise LLMUnavailableError("no attempts allowed")

@@ -226,3 +226,34 @@ def test_vector_store_existing_index_not_recreated(monkeypatch):
 
     assert FakePinecone.last_instance.created_kwargs is None
     assert store.is_connected is True
+
+
+def test_failed_reseed_keeps_the_existing_knowledge_base():
+    deleted = []
+    store = VectorStore(api_key="")
+    store.index = SimpleNamespace(
+        delete=lambda **kwargs: deleted.append(kwargs), upsert=lambda **kwargs: None
+    )
+    store.embeddings.client = object()
+
+    def broken_embed(texts):
+        raise RuntimeError("HF down")
+
+    store.embeddings.embed_documents = broken_embed
+    docs = [{"id": "a", "text": "policy", "metadata": {}}]
+
+    assert store.upsert_texts(docs, replace=True) == 0
+    assert deleted == []
+
+
+def test_clearing_a_namespace_that_does_not_exist_yet_is_fine():
+    class NotFound(Exception):
+        status = 404
+
+    def delete(**kwargs):
+        raise NotFound("Namespace not found")
+
+    store = VectorStore(api_key="")
+    store.index = SimpleNamespace(delete=delete)
+
+    assert store.clear_namespaces() is True
