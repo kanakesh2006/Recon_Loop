@@ -1,4 +1,3 @@
-import json
 from types import SimpleNamespace
 
 from backend.audit import supabase_client
@@ -108,7 +107,7 @@ def test_write_batch_payload_shape(monkeypatch):
     assert row["rule_or_model"] == "fuzzy_utr_amount_date"
     assert row["matched_at"] == record.timestamp.isoformat()
     assert row["explanation"] == ""
-    assert json.loads(row["details"]) == {"amount_diff_paise": 12}
+    assert row["details"] == {"amount_diff_paise": 12}
 
 
 def test_write_batch_insert_failure_returns_zero(monkeypatch):
