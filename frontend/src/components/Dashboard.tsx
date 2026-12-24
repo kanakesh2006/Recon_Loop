@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ApiError,
   fetchQueue,
@@ -54,33 +54,30 @@ export default function Dashboard({ onUpload }: { onUpload: () => void }) {
   const [error, setError] = useState<Error | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshes, setRefreshes] = useState(0);
   const [question, setQuestion] = useState("");
-
-  const load = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const [nextStats, nextQueue] = await Promise.all([
-        fetchStats(signal),
-        fetchQueue(PAGE_SIZE, 0, signal),
-      ]);
-      setStats(nextStats);
-      setQueue(nextQueue);
-      setError(null);
-    } catch (err) {
-      if (!signal?.aborted) setError(err as Error);
-    } finally {
-      if (!signal?.aborted) setLoading(false);
-    }
-  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
-    void load(controller.signal);
+    const { signal } = controller;
+    Promise.all([fetchStats(signal), fetchQueue(PAGE_SIZE, 0, signal)])
+      .then(([nextStats, nextQueue]) => {
+        setStats(nextStats);
+        setQueue(nextQueue);
+        setError(null);
+      })
+      .catch((err: Error) => {
+        if (!signal.aborted) setError(err);
+      })
+      .finally(() => {
+        if (!signal.aborted) setLoading(false);
+      });
     return () => controller.abort();
-  }, [load]);
+  }, [refreshes]);
 
   const refresh = () => {
     setLoading(true);
-    void load();
+    setRefreshes((count) => count + 1);
   };
 
   const loadMore = async () => {
@@ -88,7 +85,7 @@ export default function Dashboard({ onUpload }: { onUpload: () => void }) {
     setLoadingMore(true);
     try {
       const next = await fetchQueue(PAGE_SIZE, queue.exceptions.length);
-      if (next.run_id !== queue.run_id) await load();
+      if (next.run_id !== queue.run_id) refresh();
       else setQueue({ ...next, exceptions: [...queue.exceptions, ...next.exceptions] });
     } catch (err) {
       setError(err as Error);
