@@ -1,185 +1,186 @@
-import { useCallback, useState, useRef } from "react";
+import { useRef, useState } from "react";
+import { type FilePreview, previewFiles, type Source, SOURCES } from "../api";
 
-interface FileInfo {
+const LABELS: Record<Source, string> = {
+  ledger: "Internal ledger",
+  settlement: "Gateway settlement",
+  bank: "Bank statement",
+};
+
+interface SelectedFile {
+  id: number;
   file: File;
-  detectedType: string | null;
-  assignedType: string;
-  headers: string[];
-  previewRows: string[][];
-  size: number;
+  preview: FilePreview;
+  type: Source | "";
 }
-
-type FileType = "ledger" | "settlement" | "bank";
-
-const FILE_TYPES: { value: FileType; label: string; description: string; color: string }[] = [
-  { value: "ledger", label: "Internal Ledger", description: "Orders, amounts, customer info", color: "bg-indigo-500/20 text-indigo-400 border-indigo-400/30" },
-  { value: "settlement", label: "Gateway Settlement", description: "Settlement IDs, fees, UTRs", color: "bg-emerald-500/20 text-emerald-400 border-emerald-400/30" },
-  { value: "bank", label: "Bank Statement", description: "Credits, debits, references", color: "bg-amber-500/20 text-amber-400 border-amber-400/30" },
-];
 
 interface FileUploadProps {
-  onFilesConfirmed: (files: Record<string, File>) => void;
-  onCancel?: () => void;
+  busy: boolean;
+  onConfirm: (files: Record<Source, File>) => void;
 }
 
-export default function FileUpload({ onFilesConfirmed, onCancel }: FileUploadProps) {
-  const [files, setFiles] = useState<FileInfo[]>([]);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+function problemWith(selected: SelectedFile, all: SelectedFile[]): string | null {
+  const { preview, type } = selected;
+  if (preview.error) return preview.error;
+  if (!type) return "Not recognised. Choose what this file is.";
+  const missing = preview.missing_columns[type];
+  if (missing.length > 0) return `Missing column(s): ${missing.join(", ")}`;
+  if (preview.row_count === 0) return "This file has no rows.";
+  if (all.some((other) => other !== selected && other.type === type)) {
+    return `More than one file is set as ${LABELS[type].toLowerCase()}.`;
+  }
+  return null;
+}
 
-  const detectType = useCallback((headers: string[]): string | null => {
-    const headersLower = headers.map(h => h.toLowerCase().trim());
-    const hasCol = (name: string) => headersLower.includes(name);
-    const hasPartial = (substr: string) => headersLower.some(h => h.includes(substr));
+export default function FileUpload({ busy, onConfirm }: FileUploadProps) {
+  const [files, setFiles] = useState<SelectedFile[]>([]);
+  const [checking, setChecking] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const nextId = useRef(0);
 
-    // Bank statement: strongest signal — debit/credit columns with a reference
-    if ((hasCol("debit") || hasCol("credit")) && (hasCol("reference_no") || hasPartial("reference") || hasCol("balance"))) {
-      return "bank";
+  const add = async (added: File[]) => {
+    if (added.length === 0) return;
+    setChecking(true);
+    setError(null);
+    try {
+      const previews = await previewFiles(added);
+      const selected = previews.map((preview, index) => ({
+        id: nextId.current++,
+        file: added[index],
+        preview,
+        type: preview.detected_type ?? ("" as const),
+      }));
+      setFiles((current) => [...current, ...selected]);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setChecking(false);
     }
+  };
 
-    // Settlement report: settlement_id + txn_ref, or utr_number
-    if ((hasCol("settlement_id") || hasPartial("settlement")) && (hasCol("txn_ref") || hasCol("utr_number") || hasPartial("utr"))) {
-      return "settlement";
-    }
+  const stillNeeded = SOURCES.filter((source) => !files.some(({ type }) => type === source));
+  const ready =
+    stillNeeded.length === 0 && files.every((selected) => problemWith(selected, files) === null);
 
-    // Ledger: order_id + customer_name
-    if (hasCol("order_id") && (hasCol("customer_name") || hasCol("amount"))) {
-      return "ledger";
-    }
-
-    // Fallback heuristics based on unique columns
-    if (hasCol("debit") || hasCol("credit") || hasCol("balance")) return "bank";
-    if (hasPartial("settlement") || hasCol("utr_number") || hasCol("net_amount")) return "settlement";
-
-    return "ledger";
-  }, []);
-
-  const parseCSV = useCallback((content: string) => {
-    const lines = content.trim().split("\n");
-    if (lines.length < 2) return { headers: [], previewRows: [] };
-
-    const headers = lines[0].split(",").map(h => h.trim());
-    const previewRows = lines.slice(1, 6).map(line => line.split(",").map(c => c.trim()));
-
-    return { headers, previewRows };
-  }, []);
-
-  const handleFilesAdded = async (newFiles: File[]) => {
-    const processedFiles = await Promise.all(
-      newFiles.map(async (file) => {
-        const text = await file.text();
-        const { headers, previewRows } = parseCSV(text);
-        const assignedType = detectType(headers) || "ledger";
-        return {
-          file,
-          detectedType: assignedType,
-          assignedType,
-          headers,
-          previewRows,
-          size: file.size,
-        };
-      })
+  const confirm = () =>
+    onConfirm(
+      Object.fromEntries(files.map(({ type, file }) => [type, file])) as Record<Source, File>,
     );
-    setFiles((prev) => [...prev, ...processedFiles]);
-  };
-
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files) {
-      handleFilesAdded(Array.from(e.target.files));
-    }
-  };
-
-  const handleConfirm = () => {
-    const filesData: Record<string, File> = {};
-    files.forEach(f => {
-      filesData[f.assignedType] = f.file;
-    });
-    onFilesConfirmed(filesData);
-  };
-
-  const handleCancel = () => {
-    onCancel?.();
-  };
-
-  const getTypeInfo = (type: FileType) => FILE_TYPES.find(t => t.value === type)!;
 
   return (
-    <div className="card relative overflow-hidden">
-      <div className="p-6">
-        <h1 className="text-2xl font-black tracking-tight text-brown mb-4">
-          Upload Data Files
-        </h1>
-        {files.length === 0 && (
-          <p className="text-muted mb-4">
-            Please select the CSV files you want to reconcile.
-          </p>
-        )}
-        
-        {files.map((fileInfo, _index) => (
-          <div key={fileInfo.file.name} className="card flex flex-col sm:flex-row sm:items-center gap-4 p-4 mb-3 border border-brown/10">
-            <div className="flex-1 min-w-0">
-              <p className="font-mono text-sm text-brown truncate">{fileInfo.file.name}</p>
-              <p className="text-xs text-muted mt-0.5">
-                {(fileInfo.size / 1024).toFixed(1)} KB · {fileInfo.headers.length} columns · {fileInfo.previewRows.length} preview rows
-              </p>
-            </div>
-            <div className="flex flex-col sm:items-end gap-1">
-              <select 
-                value={fileInfo.assignedType}
-                onChange={(e) => {
-                  const newType = e.target.value;
-                  setFiles(prev => prev.map(f => 
-                    f.file.name === fileInfo.file.name 
-                      ? { ...f, assignedType: newType } 
-                      : f
-                  ));
-                }}
-                className={`text-sm rounded-md border p-1.5 focus:ring-2 focus:outline-none focus:ring-brown/30 font-medium bg-transparent transition-colors ${
-                  fileInfo.assignedType === "ledger" ? "text-indigo-700 border-indigo-300" :
-                  fileInfo.assignedType === "settlement" ? "text-emerald-700 border-emerald-300" :
-                  "text-amber-700 border-amber-300"
-                }`}
-              >
-                {FILE_TYPES.map(t => (
-                  <option key={t.value} value={t.value}>{t.label}</option>
-                ))}
-              </select>
-              {fileInfo.detectedType === fileInfo.assignedType ? (
-                <span className="text-[10px] text-muted opacity-70 px-1">auto-detected</span>
-              ) : (
-                <span className="text-[10px] text-brown font-medium px-1">manually assigned</span>
-              )}
-            </div>
-          </div>
-        ))}
-        
-        <div className="pt-4 flex flex-col gap-3">
-          <input
-            type="file"
-            multiple
-            accept=".csv"
-            ref={fileInputRef}
-            className="hidden"
-            onChange={handleFileSelect}
-          />
-          <button
-            className="btn-ghost w-full border border-brown/20 hover:bg-brown/10 text-brown py-2 rounded-lg"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            {files.length === 0 ? "Browse Files" : "Add More Files"}
-          </button>
-          
-          {files.length > 0 && (
-            <div className="mt-4 pt-4 border-t border-brown/10 space-y-3">
-              <button onClick={handleConfirm} className="btn-primary w-full py-2 rounded-lg bg-brown text-cream hover:bg-brown/90 transition-colors">
-                Confirm & Start Processing
-              </button>
-              <button onClick={handleCancel} className="btn-ghost w-full text-brown/60 hover:text-brown transition-colors">
-                Cancel
-              </button>
-            </div>
-          )}
-        </div>
+    <div className="card space-y-4">
+      <div
+        onDragOver={(event) => {
+          event.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setDragging(false);
+          void add(Array.from(event.dataTransfer.files));
+        }}
+        className={`rounded-xl border-2 border-dashed px-6 py-10 text-center transition-colors ${
+          dragging ? "border-accent bg-accent/10" : "border-line"
+        }`}
+      >
+        <p className="font-semibold">{checking ? "Checking files…" : "Drop your CSV files here"}</p>
+        <button
+          type="button"
+          className="btn-secondary mt-3"
+          onClick={() => inputRef.current?.click()}
+          disabled={checking || busy}
+        >
+          Browse files
+        </button>
+        <input
+          ref={inputRef}
+          type="file"
+          multiple
+          accept=".csv,text/csv"
+          className="hidden"
+          aria-label="CSV files"
+          onChange={(event) => {
+            const chosen = Array.from(event.target.files ?? []);
+            event.target.value = ""; // lets the same file be chosen again
+            void add(chosen);
+          }}
+        />
       </div>
+
+      {error && (
+        <p role="alert" className="text-sm text-danger">
+          {error}
+        </p>
+      )}
+
+      {files.length > 0 && (
+        <ul className="space-y-3">
+          {files.map((selected) => {
+            const { id, file, preview, type } = selected;
+            const problem = problemWith(selected, files);
+            return (
+              <li key={id} className="rounded-lg border border-line p-4">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="min-w-0 flex-1 basis-48">
+                    <p className="truncate font-mono text-sm">{file.name}</p>
+                    <p className="text-xs text-muted">
+                      {preview.row_count.toLocaleString("en-IN")} rows ·{" "}
+                      {(preview.size / 1024).toFixed(1)} KB
+                    </p>
+                  </div>
+                  <select
+                    className="field"
+                    aria-label={`Type of ${file.name}`}
+                    value={type}
+                    onChange={(event) =>
+                      setFiles((current) =>
+                        current.map((other) =>
+                          other.id === id
+                            ? { ...other, type: event.target.value as Source | "" }
+                            : other,
+                        ),
+                      )
+                    }
+                  >
+                    <option value="">Choose type</option>
+                    {SOURCES.map((source) => (
+                      <option key={source} value={source}>
+                        {LABELS[source]}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    aria-label={`Remove ${file.name}`}
+                    onClick={() => setFiles((current) => current.filter((f) => f.id !== id))}
+                  >
+                    Remove
+                  </button>
+                </div>
+                {problem && <p className="mt-2 text-sm text-danger">{problem}</p>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {files.length > 0 && stillNeeded.length > 0 && (
+        <p className="text-sm text-muted">
+          Still needed: {stillNeeded.map((source) => LABELS[source].toLowerCase()).join(", ")}
+        </p>
+      )}
+      <button
+        type="button"
+        className="btn-primary w-full"
+        onClick={confirm}
+        disabled={!ready || busy || checking}
+      >
+        {busy ? "Uploading…" : "Reconcile"}
+      </button>
     </div>
   );
 }

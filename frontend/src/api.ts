@@ -1,146 +1,233 @@
 const API_BASE: string = import.meta.env.VITE_API_BASE ?? "http://localhost:8000";
 
+export const SOURCES = ["ledger", "settlement", "bank"] as const;
+export type Source = (typeof SOURCES)[number];
+export type DataSource = "supabase" | "memory";
+
 export interface RunStats {
-  run_id: string | null;
+  run_id: string;
   started_at: string | null;
   seed: number | null;
-  total_events: number | null;
-  auto_matched_count: number | null;
-  review_count: number | null;
-  exception_count: number | null;
-  match_rate: number | null;
-  processing_time_ms: number | null;
+  total_events: number;
+  auto_matched_count: number;
+  review_count: number;
+  exception_count: number;
+  match_rate: number;
+  processing_time_ms: number;
+  source: DataSource;
 }
 
-export interface ExceptionRecord {
+export type ResolutionAction = "approved" | "corrected" | "written_off" | "escalated";
+
+export interface Resolution {
+  action: ResolutionAction;
+  note: string;
+  resolved_by: string;
+  resolved_at: string;
+}
+
+export interface QueueItem {
   match_id: string;
   txn_ids: string[];
   match_stage: string;
   confidence_score: number;
-  status: string;
+  status: "exception" | "needs_review";
   rule_or_model: string;
-  matched_at: string;
-  explanation: string;
-  explanation_confidence?: number;
-  details: Record<string, unknown>;
+  explanation: string | null;
+  explanation_confidence: number | null;
+  details: {
+    root_cause?: string;
+    reason?: string;
+    suggested_action?: string;
+    policy?: string;
+    exposure_paise?: number;
+    explanation_source?: "llm" | "rules";
+  };
+  resolution: Resolution | null;
 }
 
-export interface JobStatus {
+export interface Queue {
+  exceptions: QueueItem[];
+  total: number;
+  run_id: string;
+  source: DataSource;
+}
+
+export interface FilePreview {
+  filename: string;
+  detected_type: Source | null;
+  missing_columns: Record<Source, string[]>;
+  headers: string[];
+  row_count: number;
+  size: number;
+  error: string | null;
+}
+
+export interface JobResult {
+  total_events: number;
+  auto_matched_count: number;
+  review_count: number;
+  exception_count: number;
+  match_rate: number;
+  exposure_paise: number;
+  processing_time_ms: number;
+  explained_by_llm: number;
+  ingestion: {
+    source: Source;
+    rows_read: number;
+    rows_ingested: number;
+    rows_skipped: number;
+    issues: string[];
+  }[];
+  audit: { run_id: string; persisted: boolean; records_written: number };
+}
+
+export interface Job {
   job_id: string;
-  status: string;
+  status: "pending" | "processing" | "completed" | "failed";
   progress: number;
   message: string;
-  result?: Record<string, unknown>;
-  error?: string;
+  result: JobResult | null;
+  error: string | null;
 }
 
-async function parseError(res: Response): Promise<string> {
-  try {
-    const body = await res.json();
-    if (body && typeof body.detail === "string") return body.detail;
-  } catch {
-    /* fall through */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
   }
-  return `Request failed (HTTP ${res.status})`;
 }
 
-export async function fetchStats(): Promise<RunStats> {
-  const res = await fetch(`${API_BASE}/api/stats`);
-  if (!res.ok) throw new Error(await parseError(res));
-  return res.json();
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, init);
+  } catch (error) {
+    if (init?.signal?.aborted) throw error;
+    throw new ApiError(`Cannot reach the ReconLoop API at ${API_BASE}. Is it running?`, 0);
+  }
+  if (response.ok) return response.json() as Promise<T>;
+
+  const body: unknown = await response.json().catch(() => null);
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  throw new ApiError(
+    typeof detail === "string" ? detail : `Request failed (HTTP ${response.status})`,
+    response.status,
+  );
 }
 
-export async function fetchExceptions(): Promise<ExceptionRecord[]> {
-  const res = await fetch(`${API_BASE}/api/exceptions`);
-  if (!res.ok) throw new Error(await parseError(res));
-  const body = await res.json();
-  return body.exceptions as ExceptionRecord[];
-}
-
-export async function sendChatMessage(message: string): Promise<string> {
-  const res = await fetch(`${API_BASE}/api/chat`, {
+function postJson<T>(path: string, body: unknown): Promise<T> {
+  return request<T>(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(await parseError(res));
-  const body = await res.json();
-  return body.reply as string;
 }
 
-export async function uploadFiles(files: Record<string, File>): Promise<{ job_id: string }> {
-  const formData = new FormData();
-  
-  Object.entries(files).forEach(([key, file]) => {
-    formData.append(`${key}_file`, file);
+export const fetchStats = (signal?: AbortSignal) => request<RunStats>("/api/stats", { signal });
+
+export const fetchQueue = (limit: number, offset = 0, signal?: AbortSignal) =>
+  request<Queue>(`/api/exceptions?limit=${limit}&offset=${offset}`, { signal });
+
+export const resolveItem = (
+  matchId: string,
+  body: { action: ResolutionAction; note: string; resolved_by: string },
+) =>
+  postJson<Resolution & { persisted: boolean }>(
+    `/api/exceptions/${encodeURIComponent(matchId)}/resolve`,
+    body,
+  );
+
+export async function sendChatMessage(message: string, sessionId: string): Promise<string> {
+  const { reply } = await postJson<{ reply: string }>("/api/chat", {
+    message,
+    session_id: sessionId,
   });
-  
-  const res = await fetch(`${API_BASE}/api/process/start`, {
+  return reply;
+}
+
+export async function previewFiles(files: File[]): Promise<FilePreview[]> {
+  const form = new FormData();
+  for (const file of files) form.append("files", file);
+  const body = await request<{ files: FilePreview[] }>("/api/upload/preview", {
     method: "POST",
-    body: formData,
+    body: form,
   });
-  
-  if (!res.ok) throw new Error(await parseError(res));
-  return res.json();
+  return body.files;
 }
 
-export async function pollJobStatus(jobId: string): Promise<{ 
-  job_id: string;
-  status: string;
-  progress: number;
-  message: string;
-  result?: Record<string, unknown>;
-  error?: string;
-}> {
-  const res = await fetch(`${API_BASE}/api/jobs/${jobId}`);
-  if (!res.ok) throw new Error(await parseError(res));
-  return res.json();
+export async function startProcessing(files: Record<Source, File>): Promise<string> {
+  const form = new FormData();
+  for (const source of SOURCES) form.append(`${source}_file`, files[source]);
+  const body = await request<{ job_id: string }>("/api/process/start", {
+    method: "POST",
+    body: form,
+  });
+  return body.job_id;
 }
 
-export async function streamJobProgress(
+export async function startSample(): Promise<string> {
+  const body = await request<{ job_id: string }>("/api/process/sample", { method: "POST" });
+  return body.job_id;
+}
+
+const POLL_MS = 1500;
+const MAX_POLL_FAILURES = 5;
+
+/**
+ * Follow a job until it finishes. Uses the event stream and falls back to polling if the
+ * stream drops or a proxy blocks it. Returns a function that stops watching.
+ */
+export function watchJob(
   jobId: string,
-  onProgress: (data: { progress: number; message: string; status: string }) => void,
-  onComplete: (data: { progress: number; message: string; status: string }) => void,
-  onError: (error: Error) => void
-): Promise<() => void> {
-  const eventSource = new EventSource(`${API_BASE}/api/jobs/${jobId}/stream`);
-  
-  eventSource.onmessage = (event) => {
+  onUpdate: (job: Job) => void,
+  onLost: (error: Error) => void,
+): () => void {
+  const path = `/api/jobs/${encodeURIComponent(jobId)}`;
+  const stream = new EventSource(`${API_BASE}${path}/stream`);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  let failures = 0;
+
+  const stop = () => {
+    stopped = true;
+    stream.close();
+    clearTimeout(timer);
+  };
+
+  const receive = (job: Job) => {
+    if (stopped) return;
+    if (job.status === "completed" || job.status === "failed") stop();
+    onUpdate(job);
+  };
+
+  const poll = async () => {
     try {
-      const data = JSON.parse(event.data);
-      if (data.error) {
-        onError(new Error(data.error));
-        eventSource.close();
-        return;
+      receive(await request<Job>(path));
+      failures = 0;
+    } catch (error) {
+      if (stopped) return;
+      failures += 1;
+      const gone = error instanceof ApiError && error.status === 404;
+      if (gone || failures >= MAX_POLL_FAILURES) {
+        stop();
+        onLost(
+          gone
+            ? new Error("The server no longer knows this job. Please start again.")
+            : (error as Error),
+        );
       }
-      
-      onProgress(data);
-      
-      if (data.status === "completed" || data.status === "failed") {
-        onComplete(data);
-        eventSource.close();
-      }
-    } catch (err) {
-      onError(err instanceof Error ? err : new Error("Failed to parse SSE data"));
-      eventSource.close();
     }
+    if (!stopped) timer = setTimeout(() => void poll(), POLL_MS);
   };
-  
-  eventSource.onerror = () => {
-    eventSource.close();
-    onError(new Error("SSE connection lost"));
+
+  stream.onmessage = (event: MessageEvent<string>) => receive(JSON.parse(event.data) as Job);
+  stream.onerror = () => {
+    stream.close();
+    if (!stopped) void poll();
   };
-  
-  return () => eventSource.close();
-}
 
-export async function checkHealth(): Promise<{ status: string; version: string; timestamp: string }> {
-  const res = await fetch(`${API_BASE}/health`);
-  if (!res.ok) throw new Error(await parseError(res));
-  return res.json();
-}
-
-export function formatMatchRate(rate: number | null): string {
-  if (rate === null) return "—";
-  return `${(rate * 100).toFixed(1)}%`;
+  return stop;
 }

@@ -1,0 +1,77 @@
+import { useState } from "react";
+import type { QueueItem, Resolution } from "../api";
+import { formatDateTime, formatPercent, formatRupees, humanize } from "../format";
+import ResolveForm from "./ResolveForm";
+
+interface QueueCardProps {
+  item: QueueItem;
+  onResolved: (resolution: Resolution) => void;
+  onAsk: (question: string) => void;
+}
+
+export default function QueueCard({ item, onResolved, onAsk }: QueueCardProps) {
+  const [resolving, setResolving] = useState(false);
+  const { details, resolution } = item;
+  const isException = item.status === "exception";
+
+  return (
+    <article className="card">
+      <div className="flex flex-wrap items-center gap-2">
+        <span
+          className={`badge ${isException ? "bg-danger-soft text-danger" : "bg-warn-soft text-warn"}`}
+        >
+          {isException ? "Exception" : "Needs review"}
+        </span>
+        <h3 className="font-bold">{humanize(details.root_cause ?? item.rule_or_model)}</h3>
+        {details.exposure_paise !== undefined && (
+          <span className="ml-auto font-bold">{formatRupees(details.exposure_paise)}</span>
+        )}
+      </div>
+
+      <p className="mt-2 font-mono text-xs break-all text-muted">{item.txn_ids.join(", ")}</p>
+      <p className="mt-3 text-sm leading-relaxed">
+        {item.explanation || details.reason || "No explanation was recorded."}
+      </p>
+      <p className="mt-2 text-xs text-muted">
+        {details.explanation_source === "llm" ? "Explained by AI" : "Explained by rules"}
+        {details.explanation_source === "llm" &&
+          item.explanation_confidence !== null &&
+          ` · confidence ${formatPercent(item.explanation_confidence)}`}
+        {details.policy && ` · ${details.policy}`}
+      </p>
+
+      {resolution && (
+        <p className="mt-3 rounded-lg bg-ok-soft px-3 py-2 text-sm text-ok">
+          <strong>{humanize(resolution.action)}</strong>
+          {resolution.resolved_by && ` by ${resolution.resolved_by}`},{" "}
+          {formatDateTime(resolution.resolved_at)}
+          {resolution.note && `: ${resolution.note}`}
+        </p>
+      )}
+
+      {resolving ? (
+        <ResolveForm
+          matchId={item.match_id}
+          onCancel={() => setResolving(false)}
+          onResolved={(saved) => {
+            setResolving(false);
+            onResolved(saved);
+          }}
+        />
+      ) : (
+        <div className="mt-4 flex gap-2">
+          <button type="button" className="btn-secondary" onClick={() => setResolving(true)}>
+            {resolution ? "Change decision" : "Resolve"}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => onAsk(`Why is ${item.txn_ids[0]} in the queue, and what should I do?`)}
+          >
+            Ask copilot
+          </button>
+        </div>
+      )}
+    </article>
+  );
+}
