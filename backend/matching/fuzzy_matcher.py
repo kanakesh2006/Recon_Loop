@@ -50,6 +50,8 @@ BUNDLE_FUZZY_THRESHOLD = 90.0
 # unrelated pairs score above 80. A one- or two-character typo scores above 90.
 STRONG_REF_SIMILARITY = 90.0
 WEAK_REF_CONFIDENCE_CAP = 0.8
+# An identical UTR settles identity, so a difference inside the tolerance is rounding.
+EXACT_REF_CONFIDENCE_FLOOR = 0.9
 AMBIGUITY_MARGIN = 0.03
 AMBIGUOUS_CONFIDENCE_CAP = 0.7
 UTR_AMOUNT_BREAK_CONFIDENCE = 0.4
@@ -94,6 +96,8 @@ def fuzzy_match_residuals(
                 + 0.3 * (1.0 - float(amount_diff) / amount_tolerance_paise)
                 + 0.2 * (1.0 - days_diff / date_tolerance_days)
             )
+            if similarity == 100.0:
+                confidence = max(confidence, EXACT_REF_CONFIDENCE_FLOOR)
             details = {
                 "utr_similarity": round(similarity, 2),
                 "amount_diff_paise": int(amount_diff),

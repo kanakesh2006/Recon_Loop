@@ -3,6 +3,9 @@
 Event-level semantics: every ground-truth event (order_id) is mapped to the
 best pipeline status across all MatchRecords covering it (auto_matched >
 needs_review > exception). Events with no covering record count as exception.
+
+Routing accuracy alone would credit an order auto-matched to somebody else's
+settlement, so link accuracy separately checks that the linked rows are the true ones.
 """
 
 from __future__ import annotations
@@ -11,11 +14,9 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
+from backend.matching.events import best_status_by_order, order_id_from_txn_id
 from backend.matching.match_record import MatchRecord
 from backend.matching.pipeline import MatchingResult
-
-STATUS_PRIORITY = {"auto_matched": 0, "needs_review": 1, "exception": 2}
-LEDGER_PREFIX = "led_"
 
 
 @dataclass
@@ -45,28 +46,30 @@ class EvalMetrics:
     correctly_routed: int
     correctly_routed_rate: float
     honest_exceptions: list[dict] = field(default_factory=list)
+    exception_precision: float | None = None
+    exception_recall: float | None = None
+    link_accuracy: float | None = None
 
 
-def _order_id_from_txn_id(txn_id: str) -> str | None:
-    if not txn_id.startswith(LEDGER_PREFIX):
-        return None
-    return txn_id[len(LEDGER_PREFIX) :].split("#")[0]
-
-
-def best_status_by_order(records: list[MatchRecord]) -> dict[str, str]:
-    best: dict[str, str] = {}
+def _linked_ids_by_order(records: list[MatchRecord]) -> dict[str, set[str]]:
+    linked: dict[str, set[str]] = {}
     for record in records:
         for txn_id in record.txn_ids:
-            order_id = _order_id_from_txn_id(txn_id)
-            if order_id is None:
-                continue
-            current = best.get(order_id)
-            if (
-                current is None
-                or STATUS_PRIORITY[record.status] < STATUS_PRIORITY[current]
-            ):
-                best[order_id] = record.status
-    return best
+            order_id = order_id_from_txn_id(txn_id)
+            if order_id is not None:
+                linked.setdefault(order_id, set()).update(record.txn_ids)
+    return linked
+
+
+def _is_correctly_linked(linked: set[str], settlement_id: str, bank_ref: str) -> bool:
+    return f"stl_{settlement_id}" in linked and bool(
+        linked & {f"bnk_cr_{bank_ref}", f"bnk_dr_{bank_ref}"}
+    )
+
+
+def _ratio(part: int, whole: int) -> float | None:
+    """None when there is nothing to measure, which is not the same as zero."""
+    return round(part / whole, 4) if whole else None
 
 
 def _is_correctly_routed(
@@ -77,7 +80,7 @@ def _is_correctly_routed(
         if label == "duplicate_id":
             return pipeline_status in ("auto_matched", "needs_review")
         return pipeline_status == "auto_matched"
-    if expected == "pending":
+    if expected in ("pending", "review"):
         return pipeline_status == "needs_review"
     if expected in ("chargeback", "exception"):
         return pipeline_status in ("exception", "needs_review")
@@ -88,13 +91,11 @@ def evaluate_pipeline(
     matching_result: MatchingResult,
     ground_truth_path: str,
 ) -> EvalMetrics:
-    ground_truth = pd.read_csv(ground_truth_path)
-    all_records = (
-        matching_result.auto_matched
-        + matching_result.needs_review
-        + matching_result.exceptions
-    )
-    best_status = best_status_by_order(all_records)
+    ground_truth = pd.read_csv(ground_truth_path, dtype=str, keep_default_na=False)
+    if ground_truth.empty:
+        raise ValueError(f"no ground-truth events in {ground_truth_path}")
+    best_status = best_status_by_order(matching_result.records)
+    linked_ids = _linked_ids_by_order(matching_result.auto_matched)
 
     rows = []
     for _, gt_row in ground_truth.iterrows():
@@ -110,6 +111,12 @@ def evaluate_pipeline(
                 "pipeline_status": pipeline_status,
                 "correct": _is_correctly_routed(
                     expected_status, label, pipeline_status
+                ),
+                "is_break": expected_status.lower() in ("chargeback", "exception"),
+                "linked": _is_correctly_linked(
+                    linked_ids.get(order_id, set()),
+                    gt_row["settlement_id"],
+                    gt_row["bank_reference"],
                 ),
             }
         )
@@ -155,6 +162,10 @@ def evaluate_pipeline(
         for record in matching_result.exceptions
     ]
 
+    flagged = events["pipeline_status"] == "exception"
+    caught = int((flagged & events["is_break"]).sum())
+    auto = events["pipeline_status"] == "auto_matched"
+
     def _rate(count: int) -> float:
         return round(count / total_events, 4) if total_events else 0.0
 
@@ -172,4 +183,7 @@ def evaluate_pipeline(
         correctly_routed=correctly_routed,
         correctly_routed_rate=_rate(correctly_routed),
         honest_exceptions=honest_exceptions,
+        exception_precision=_ratio(caught, int(flagged.sum())),
+        exception_recall=_ratio(caught, int(events["is_break"].sum())),
+        link_accuracy=_ratio(int((auto & events["linked"]).sum()), int(auto.sum())),
     )

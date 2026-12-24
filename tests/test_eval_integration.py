@@ -1,9 +1,14 @@
 import csv
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
+from backend.agents.explainer import ExceptionExplainer
+from backend.agents.llm import RateLimiter
+from backend.eval import run_eval
 from backend.eval.harness import evaluate_pipeline
 from backend.eval.reporter import generate_markdown_report
+from backend.eval.robustness import evaluate_seeds
 from backend.matching.pipeline import run_matching_pipeline
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -29,8 +34,10 @@ def test_full_eval_pipeline_on_generated_batch(tmp_path):
     metrics = evaluate_pipeline(result, str(out_dir / "ground_truth.csv"))
 
     assert metrics.total_events == 86
-    assert metrics.match_rate >= 0.80
-    assert metrics.correctly_routed_rate >= 0.90
+    assert metrics.match_rate == round(81 / 86, 4)
+    assert metrics.correctly_routed_rate == 1.0
+    assert metrics.exception_precision == metrics.exception_recall == 1.0
+    assert metrics.link_accuracy == 1.0
 
     with open(out_dir / "ground_truth.csv", newline="", encoding="utf-8") as handle:
         gt_labels = {row["edge_case_label"] for row in csv.DictReader(handle)}
@@ -52,16 +59,33 @@ def test_full_eval_pipeline_on_generated_batch(tmp_path):
     assert "# ReconLoop" in report
     assert "Honest Exception List" in report
 
-    print("\n=== Per-category accuracy (86-event batch, seed 42) ===")
-    print(
-        f"match_rate={metrics.match_rate:.4f}  correctly_routed={metrics.correctly_routed_rate:.4f}"
+
+def test_stress_batches_never_hide_a_break():
+    result = evaluate_seeds(range(500, 505))
+
+    assert result.missed_breaks == 0
+    assert result.correctly_linked == result.auto_matched
+    assert result.correctly_routed / result.events >= 0.99
+    assert {"short_settlement", "same_price_typos"} <= set(result.per_category)
+
+
+def test_run_eval_explains_exceptions_with_the_llm(tmp_path, monkeypatch):
+    """The CLI used to crash here: it stored the (text, confidence) tuple as text."""
+    agent = SimpleNamespace(
+        invoke=lambda payload, config=None: {
+            "messages": [SimpleNamespace(content="Disputed. [CONFIDENCE: 0.9]")]
+        }
     )
-    print(
-        f"{'category':<16}{'total':>6}{'auto':>6}{'review':>8}{'exc':>5}{'accuracy':>10}"
+    monkeypatch.setattr(ExceptionExplainer, "_build_agent", lambda self: agent)
+    monkeypatch.setattr(RateLimiter, "wait", lambda self: None)
+    report = tmp_path / "report.md"
+
+    exit_code = run_eval.main(
+        ["--output-dir", str(tmp_path), "--report", str(report)]
+        + ["--stress-seeds", "1", "--no-upload"]
     )
-    for label in sorted(metrics.per_category):
-        category = metrics.per_category[label]
-        print(
-            f"{label:<16}{category.total:>6}{category.auto_matched:>6}"
-            f"{category.needs_review:>8}{category.exception:>5}{category.accuracy:>10.1%}"
-        )
+
+    assert exit_code == 0
+    text = report.read_text(encoding="utf-8")
+    assert "Explanation: Disputed." in text
+    assert "## 8. Robustness Across Seeds" in text

@@ -9,13 +9,47 @@ from __future__ import annotations
 from datetime import datetime
 
 from backend.eval.harness import EvalMetrics
+from backend.eval.robustness import RobustnessResult
 
 
-def _pct(value: float) -> str:
-    return f"{value * 100:.1f}%"
+def _pct(value: float | None) -> str:
+    return "n/a" if value is None else f"{value * 100:.1f}%"
 
 
-def generate_markdown_report(metrics: EvalMetrics, seed: int = 42) -> str:
+def _share(part: int, whole: int) -> str:
+    return f"{_pct(part / whole if whole else None)} ({part:,}/{whole:,})"
+
+
+def _robustness_section(result: RobustnessResult) -> list[str]:
+    lines = [
+        "## 8. Robustness Across Seeds",
+        "",
+        f"{result.batches} further batches ({result.events:,} events), each with extra "
+        "breaks where every identifier agrees but the money does not. Ground truth "
+        "comes from the generator, as above.",
+        "",
+        "| Metric | Result |",
+        "|---|---|",
+        f"| Routed to the expected bucket | {_share(result.correctly_routed, result.events)} |",
+        f"| Auto-matches linked to the true rows | {_share(result.correctly_linked, result.auto_matched)} |",
+        f"| Genuine breaks caught | {_share(result.caught, result.true_breaks)} |",
+        f"| False alarms among exceptions | {result.false_alarms:,} of {result.flagged:,} |",
+        "",
+        "| Category | Events | Routed as expected |",
+        "|---|---|---|",
+    ]
+    lines += [
+        f"| {label} | {total} | {_pct(correct / total)} |"
+        for label, (total, correct) in sorted(result.per_category.items())
+    ]
+    return [*lines, ""]
+
+
+def generate_markdown_report(
+    metrics: EvalMetrics,
+    seed: int = 42,
+    robustness: RobustnessResult | None = None,
+) -> str:
     generated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     lines: list[str] = []
 
@@ -32,7 +66,7 @@ def generate_markdown_report(metrics: EvalMetrics, seed: int = 42) -> str:
         "ReconLoop closed one full finance-ops reconciliation loop on a held-out "
         "labeled batch: ingestion of three heterogeneous sources, tiered matching, "
         "and honest exception reporting — with every decision written to an "
-        "immutable audit trail."
+        "append-only audit trail."
     )
     lines.append("")
     lines.append(f"**Overall auto-match rate: {_pct(metrics.match_rate)}**")
@@ -93,6 +127,21 @@ def generate_markdown_report(metrics: EvalMetrics, seed: int = 42) -> str:
         "pipeline bucket expected by the ground truth."
     )
     lines.append("")
+    lines.append("| Metric | Value | What it answers |")
+    lines.append("|---|---|---|")
+    lines.append(
+        f"| Exception precision | {_pct(metrics.exception_precision)} | "
+        "Of the events flagged as exceptions, how many were genuine breaks? |"
+    )
+    lines.append(
+        f"| Exception recall | {_pct(metrics.exception_recall)} | "
+        "Of the genuine breaks, how many were flagged? |"
+    )
+    lines.append(
+        f"| Link accuracy | {_pct(metrics.link_accuracy)} | "
+        "Of the auto-matches, how many joined the true settlement and bank rows? |"
+    )
+    lines.append("")
     lines.append("## 6. Honest Exception List")
     lines.append("")
     lines.append(
@@ -119,7 +168,11 @@ def generate_markdown_report(metrics: EvalMetrics, seed: int = 42) -> str:
         "Metrics are computed against a held-out labeled batch generated with "
         "known ground truth (seeded, deliberately injected edge cases) — not "
         "self-reported. Ground truth was fixed before the pipeline ever ran; "
-        "per-category accuracy and the exception list above are measured, not claimed."
+        "per-category accuracy and the exception list above are measured, not claimed. "
+        "The data is synthetic: these results show the engine handles the listed "
+        "failure modes, not how often each occurs in production."
     )
     lines.append("")
+    if robustness is not None:
+        lines.extend(_robustness_section(robustness))
     return "\n".join(lines)

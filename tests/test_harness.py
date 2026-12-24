@@ -140,3 +140,27 @@ def test_duplicate_best_status_is_auto(tmp_path: Path):
     duplicate = metrics.per_category["duplicate_id"]
     assert duplicate.auto_matched == 1
     assert duplicate.needs_review == 0
+
+
+def test_precision_recall_and_link_accuracy(tmp_path: Path):
+    gt_path = tmp_path / "ground_truth.csv"
+    gt_path.write_text(GROUND_TRUTH, encoding="utf-8")
+    result = _matching_result()
+    # order_1 carries the right bank row; order_4 never got one.
+    result.auto_matched[0].txn_ids[2] = "bnk_cr_NEFT/U1/RZPPAYOUT"
+
+    metrics = evaluate_pipeline(result, str(gt_path))
+
+    # Flagged: order_3 (a real break) and order_5 (missing from the results).
+    assert metrics.exception_precision == 0.5
+    assert metrics.exception_recall == 0.5
+    assert metrics.link_accuracy == 0.5
+
+
+def test_auto_match_to_the_wrong_settlement_is_not_a_correct_link(tmp_path: Path):
+    gt_path = tmp_path / "ground_truth.csv"
+    gt_path.write_text(GROUND_TRUTH, encoding="utf-8")
+    result = _matching_result()
+    result.auto_matched[0].txn_ids[1:] = ["stl_setl_5", "bnk_cr_NEFT/U5/RZPPAYOUT"]
+
+    assert evaluate_pipeline(result, str(gt_path)).link_accuracy == 0.0
