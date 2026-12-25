@@ -29,7 +29,7 @@ The core challenge in automated finance operations is **verification capacity**:
 3. **Confidence-Based Routing**: Every order ends up auto-matched, in review, or as an exception. Decisions are persisted to Supabase, where database triggers reject updates and deletes.
 4. **Root-Cause Explainer**: Each open item gets a diagnosed root cause, the amount at stake, a suggested action and a policy reference. A LangGraph ReAct agent then writes a cited explanation with a **confidence score** for the largest breaks. Items are labelled as explained by AI or by rules.
 5. **Human Resolution**: Reviewers approve, correct, write off or escalate an item from the dashboard. Each decision is appended to the audit trail; the original record is never changed. Later items with the same root cause show what reviewers usually decided, and the AI sees it too.
-6. **Conversational Copilot (Voice & Text)**: Ask about the batch that was just processed ("Why is order #4521 short?"). Voice input uses the Web Speech API.
+6. **Conversational Copilot (Voice & Text)**: Ask about the run on the dashboard ("Why is order #4521 short?"). It lists items in the same order as the dashboard, and says so when nothing has been run yet. Voice input uses the Web Speech API.
 7. **Streaming Progress**: Server-Sent Events, with a polling fallback if the stream drops.
 
 ## Measured Results (Held-out 86-event labeled batch, seed 42)
@@ -42,7 +42,7 @@ The core challenge in automated finance operations is **verification capacity**:
 | Link accuracy | **100%** (every auto-match joins the true settlement and bank rows) |
 | Honest exceptions | **2** chargeback events, flagged and explained |
 | Stress test | **2,650/2,650** events routed as expected across 25 other seeds, including breaks where all IDs agree but the money does not |
-| Throughput | about **3,700 events/sec** on the 86-event batch, about **8,600/sec** at 10,000 events (one laptop core) |
+| Throughput | about **6,500 events/sec**, on the 86-event batch and at 10,000 events (one laptop core) |
 | Edge cases handled | Bundled payouts, partial refunds, rounding drift (₹0.01 to ₹2), duplicate IDs, 3-5 day settlement delays, reference typos, pending orders, chargebacks |
 
 Ground truth is fixed before the pipeline runs. The data is synthetic, so these numbers show the engine handles the listed failure modes, not how often each occurs in production. See [`eval_report.md`](eval_report.md) for full metrics and methodology.
@@ -113,7 +113,7 @@ Open **http://localhost:5173** (API docs at **http://localhost:8000/docs**). To 
 ### Verification & Tests
 
 ```bash
-.venv\Scripts\python -m pytest                       # 271 tests, no network or keys needed
+.venv\Scripts\python -m pytest                       # 378 tests, no network or keys needed
 .venv\Scripts\python data\validate_ground_truth.py   # ground-truth sanity check
 cd frontend && npm run lint && npm test && npm run build
 ```
@@ -125,8 +125,8 @@ cd frontend && npm run lint && npm test && npm run build
 | Endpoint | Purpose |
 |---|---|
 | `GET /health` | Status and which services are configured |
-| `GET /api/stats` | Latest run; `source` says whether it came from Supabase or memory |
-| `GET /api/exceptions?limit&offset` | Open items of the latest run, with resolutions |
+| `GET /api/stats` | Latest run; `saved` and `notice` say whether it is in the audit log, and why not |
+| `GET /api/exceptions?limit&offset` | Open items of the latest run, with resolutions and counts for the whole run |
 | `POST /api/exceptions/{match_id}/resolve` | Record a human decision |
 | `POST /api/chat` | Copilot, with a `session_id` per conversation |
 | `POST /api/upload/preview` | Detect file types and missing columns |
@@ -138,6 +138,7 @@ cd frontend && npm run lint && npm test && npm run build
 - **Access:** the API is open by default, and Docker and `run_dev.py` listen on this machine only. Before letting others reach it, set `ACCESS_TOKEN` in `.env` to a long random string (`python -c "import secrets; print(secrets.token_urlsafe(32))"` makes one). Every `/api` route then requires it and the dashboard asks for it. Serve it over HTTPS.
 - **Cross-site requests:** writes from websites other than `CORS_ORIGINS` are refused.
 - **Untrusted files:** text in uploaded CSVs can reach the AI model. The copilot has read-only tools, and images and links in its answers are never rendered, so planted text cannot send data elsewhere.
+- **Copilot abuse:** code, not only the prompt, limits what it can do. It cannot change anything. Long or instruction-like text from the files is withheld from it. Answers that repeat its instructions are replaced, and answers that name an unknown ID or call an open item done get a visible correction. Each caller gets 10 questions a minute. No language model is fully immune to manipulation, so check its answers against the item before acting on them.
 - **Third parties:** AI explanations and copilot questions send transaction details to Groq. Leave `GROQ_API_KEY` empty to keep everything local.
 
 ## Known Limits

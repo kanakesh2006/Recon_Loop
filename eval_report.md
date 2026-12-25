@@ -1,6 +1,6 @@
 # ReconLoop — Evaluation Report
 
-**Generated:** 2026-12-25 01:21:09 &nbsp;|&nbsp; **Seed:** 42 &nbsp;|&nbsp; **Batch:** 86 labeled events
+**Generated:** 2026-12-25 14:21:07 &nbsp;|&nbsp; **Seed:** 42 &nbsp;|&nbsp; **Batch:** 86 labeled events
 
 ## 1. Executive Summary
 
@@ -13,8 +13,8 @@ ReconLoop closed one full finance-ops reconciliation loop on a held-out labeled 
 | Metric | Value |
 |---|---|
 | Batch size | 86 events |
-| Processing time | 23.3 ms |
-| Throughput | 3,693 events/sec |
+| Processing time | 23.6 ms |
+| Throughput | 3,649 events/sec |
 
 ## 3. Match Rate Breakdown
 
@@ -53,10 +53,10 @@ ReconLoop closed one full finance-ops reconciliation loop on a held-out labeled 
 
 Every record the system could not resolve, with the rule that fired and the stated reason. Shown, not hidden.
 
-1. `led_order_ad3wrdhw9re2q6` — rule `no_match_found` — reason: order of ₹1,373.00 was reversed by a chargeback of ₹1,373.00 on 2026-08-05
-   Explanation: The ledger shows a completed ₹1,373.00 order (led_order_ad3wrdhw9re2q6) that was later reversed by a chargeback of the same amount, so the settlement feed contains a negative “chargeback” entry that does not match the original ledger row, causing the “no_match_found” exception (as described in the chargeback policy). This is expected behavior: chargebacks intentionally break the exact‑match rule and must be handled manually. Resolve it by confirming the dispute in the gateway dashboard and then recording a corresponding chargeback entry against the original order in the ledger. (Policy: chargeback_policy.md; Transaction: led_order_ad3wrdhw9re2q6)
-2. `led_order_3pt5r5rc6zs62y` — rule `no_match_found` — reason: order of ₹1,603.00 was reversed by a chargeback of ₹1,603.00 on 2026-07-13
-   Explanation: The ledger shows a completed ₹1,603.00 order (led_order_3pt5r5rc6zs62y) that was later reversed by a chargeback of the same amount, so the settlement feed contains a negative “chargeback” entry that cannot pair with the original ledger row, causing a no‑match exception by design (chargeback_policy.md). This is expected behavior: the chargeback settlement matches the bank debit, but the original order remains unmatched until a manual chargeback record is added. Resolve by confirming the dispute in the gateway dashboard and creating a corresponding chargeback entry in the ledger linked to the original order. [policy: chargeback_policy.md] [transaction: led_order_3pt5r5rc6zs62y]
+1. `led_order_3pt5r5rc6zs62y, stl_setl_p9p9w4j66cnolj, bnk_dr_REV/HDFCN20260713145822897/CHARGEBACK` — rule `chargeback_reversal` — reason: order of ₹1,603.00 was reversed by a chargeback of ₹1,603.00 on 2026-07-13 and debited by the bank; these files hold no settlement of the original payment
+   Explanation: The exception was raised because the original ledger order (₹1,603.00 credit on 2026‑07‑07) was later reversed by a chargeback, which appears only as a negative settlement entry and a bank debit (UTR REV/…/CHARGEBACK) but not as a matching settlement for the order, so the exact‑match rule flags it as an unresolved break. The chargeback policy states that such reversals intentionally remain unmatched in the ledger and must be confirmed and recorded manually. Resolve by verifying the dispute in the gateway dashboard and creating a chargeback entry in the ledger that references the original order; if the dispute is later won, apply the compensating credit when it arrives.
+2. `led_order_ad3wrdhw9re2q6, stl_setl_qjqijc1ydmt8vt, bnk_dr_REV/HDFCN20260805300341906/CHARGEBACK` — rule `chargeback_reversal` — reason: order of ₹1,373.00 was reversed by a chargeback of ₹1,373.00 on 2026-08-05 and debited by the bank; these files hold no settlement of the original payment
+   Explanation: The exception was raised because the original ledger order (₹1,373.00) has no matching settlement entry – the payment was later reversed by a chargeback, which appears only as a negative settlement and a bank debit, leaving the ledger order unmatched as intended by the chargeback policy [chargeback_policy.md]. The transaction record shows the ledger order still marked “completed” with no settlement, while the settlement and bank files contain the chargeback debit [led_order_ad3wrdhw9re2q6]. To resolve, verify the dispute in the gateway dashboard and then create a chargeback entry in the internal ledger that references the original order.
 
 ## 7. Methodology
 

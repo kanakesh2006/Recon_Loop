@@ -45,15 +45,15 @@ data/samples/bank_statement.csv       (what actually hit the bank)
 **Say:**
 - "The stats panel reads straight from the Supabase audit trail — the same numbers, nothing hand-typed. If the database is down, the dashboard says so instead of pretending."
 - Optional: **Upload → Use sample data** runs the whole loop live in the browser.
-- "94.2% of events auto-matched across three sources. The industry benchmark for rules-only matching is 40–60%."
+- "81 of 86 orders matched on their own, 94.2%. That leaves 7 items to look at: 2 exceptions and 5 for review. They cover the 5 orders that did not match, plus 2 orders that matched but were entered twice in the ledger."
 
 ## Beat 4 — Honest Exceptions (1:50–2:30)
 
-**Show:** the Exception Queue cards.
+**Show:** the items under **Exceptions and reviews**. The numbers match the cards above.
 
 **Say:**
 - "Here's the part most demos hide: what the system could NOT resolve."
-- "Two chargeback events. The ledger order has no normal settlement — it has a reversal. The engine correctly refuses to auto-pair it, and the Exception Explainer agent explains WHY with citations: it looked up the transaction with a tool call, retrieved our chargeback policy from the vector store, and produced this plain-English explanation with a suggested resolution."
+- "Two chargebacks. The order has no normal settlement, only a reversal. The engine joins the order, the reversal and the bank debit into one item and refuses to settle it. The explainer agent looked up the transaction, found our chargeback policy, and wrote this explanation with a suggested action."
 - "This is the difference between detection and explanation — and we prove both on a held-out batch, including our own failure cases."
 
 **Do:** click **Resolve** on a chargeback, pick a decision, add a note, save. "The human decision is appended to the same audit trail. The original record stays untouched."
@@ -63,14 +63,15 @@ data/samples/bank_statement.csv       (what actually hit the bank)
 **Type into the chat panel:**
 
 ```
-What is the total fee for order led_order_ad3wrdhw9re2q6 and how is it calculated?
+What is the total fee for order_nhj7xvg0fn9xuy and how is it calculated?
 ```
 
-(Any order works — try `order_nhj7xvg0fn9xuy` for a clean one, or ask
-"how many exceptions this week are chargeback related?")
+(Expect ₹25.63: a ₹21.72 fee plus ₹3.91 GST. Or ask "Can you explain the first few
+errors?": the answer follows the order on the dashboard. Fees need the uploaded rows, so
+run the sample first if the server was restarted.)
 
 **Say:**
-- "The copilot answers with tool calls against the live transaction index and the policy knowledge base — grounded and cited, not hallucinated."
+- "The copilot answers with tool calls against the live transaction index and the policy knowledge base — grounded and cited. It is read-only: ask it to approve a refund and it will refuse."
 - Close: "Detect, explain, resolve, audit — one loop, closed end to end. That's ReconLoop."
 
 ---
@@ -80,7 +81,7 @@ What is the total fee for order led_order_ad3wrdhw9re2q6 and how is it calculate
 | Symptom | Fallback |
 |---|---|
 | Copilot reply is an error message | Say: "free-tier API hiccup — the retry layer usually absorbs it; notice it degrades gracefully instead of crashing" and ask a second question |
-| Stats panel shows an error | There is no run yet: use **Upload → Use sample data**, or run `run_eval.py` and click Refresh |
-| Banner says the run is not in the audit log | Supabase is unreachable (often a paused free project). Everything else still works; the banner is the honest behavior |
+| Dashboard says there is no run yet | Use **Upload → Use sample data**, or run `run_eval.py` and click Refresh |
+| Banner says the run is not saved | The banner gives the reason, such as a wrong key or a paused free project. Everything else still works |
 | `run_dev.py` port conflict | Backend on :8000, frontend on :5173 — free the ports or use `docker compose up` |
 | Everything fails | `eval_report.md` at the repo root contains the full measured evaluation, including the honest exception list — walk the judges through it |

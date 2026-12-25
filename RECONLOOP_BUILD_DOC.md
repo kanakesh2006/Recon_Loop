@@ -92,7 +92,7 @@ ReconLoop is differentiated on three specific axes the shipped products don't co
 
 **Layer 5 — Audit Trail & Evaluation Harness**
 - **Append-only audit log:** Supabase (PostgreSQL), with triggers that reject changes to history, stores every match/no-match decision, rule/model fired, confidence score, timestamp, and LLM explanations.
-- **Evaluation harness:** runs the full pipeline against a held-out 86-record batch and reports match rate (94.2%), 100% routing accuracy, throughput (~8.6k events/sec at 10,000 events), exception precision/recall, robustness across 25 stress seeds, and an **honest exception list**.
+- **Evaluation harness:** runs the full pipeline against a held-out 86-record batch and reports match rate (94.2%), 100% routing accuracy, throughput (~6.5k events/sec at 10,000 events), exception precision/recall, robustness across 25 stress seeds, and an **honest exception list**.
 
 **Layer 6 — Interface**
 - React 19 + TypeScript + Vite + Tailwind CSS v4 dashboard: matched ledger view, exception queue with AI confidence badges, and real-time Server-Sent Events (SSE) streaming.
