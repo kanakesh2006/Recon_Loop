@@ -1,5 +1,6 @@
 import AccessGate from "./components/AccessGate";
 import Dashboard from "./components/Dashboard";
+import GitHubLink from "./components/GitHubLink";
 import ThemeToggle from "./components/ThemeToggle";
 import { useHashPage } from "./hooks/useHashPage";
 import DocumentUpload from "./pages/DocumentUpload";
@@ -17,7 +18,7 @@ export default function App() {
   return (
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-50 border-b border-line bg-panel">
-        <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3 sm:gap-4 sm:px-6">
+        <div className="mx-auto flex max-w-7xl items-center gap-2 px-4 py-3 sm:gap-4 sm:px-6">
           <a href="#home" className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary p-2 text-on-primary">
               <svg
@@ -33,7 +34,7 @@ export default function App() {
             </span>
             <span>
               <span className="block text-xl font-bold max-sm:sr-only">ReconLoop</span>
-              <span className="hidden text-xs text-muted md:block">
+              <span className="hidden text-xs text-muted lg:block">
                 Multi-source reconciliation · explainable exceptions · audited decisions
               </span>
             </span>
@@ -44,13 +45,14 @@ export default function App() {
                 key={target}
                 href={`#${target}`}
                 aria-current={page === target ? "page" : undefined}
-                className="rounded-md px-3 py-1.5 text-sm font-semibold text-muted transition-colors hover:text-ink aria-[current=page]:bg-primary aria-[current=page]:text-on-primary"
+                className="rounded-md px-2 py-1.5 text-sm font-semibold text-muted transition-colors hover:text-ink sm:px-3 aria-[current=page]:bg-primary aria-[current=page]:text-on-primary"
               >
                 {label}
               </a>
             ))}
           </nav>
           <ThemeToggle />
+          <GitHubLink />
         </div>
       </header>
 

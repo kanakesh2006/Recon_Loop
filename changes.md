@@ -485,3 +485,11 @@ Congratulations on a flawless collaboration!
 **Speed** is quoted as a range. The same sample measured 2,977, 5,552 and 7,524 orders per second within a few hours, depending on what else the laptop was doing.
 
 **`run_dev.py` stopped the whole app whenever a backend file was saved on Windows (fixed).** Uvicorn restarts there by sending Ctrl+C to every program in the terminal, and the script took it as the user quitting. Checked in a real terminal: three saves reload and keep running, and one Ctrl+C stops both servers.
+
+---
+
+## [2026-12-25 21:03] — GitHub link in the navigation bar, README badges
+
+- The navigation bar has a GitHub icon to the right of the theme toggle. It opens the repository in a new tab, and is hidden on screens narrower than 350px, where it does not fit.
+- The tagline under the name now shows from 1024px up, so the bar stays one line high on tablets.
+- The README has badges for tests, accuracy on the unseen batches and the main technologies. Only the CI badge updates by itself.
