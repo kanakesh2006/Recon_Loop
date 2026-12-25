@@ -122,6 +122,7 @@ def test_a_charged_back_order_is_one_item_with_its_reversal(run):
     (item,) = result.queue
     assert (item.status, item.details["root_cause"]) == ("exception", "chargeback")
     assert [txn_id[:4] for txn_id in item.txn_ids] == ["led_", "stl_", "bnk_"]
+    assert "no settlement of the original payment" in item.details["reason"]
 
 
 def test_order_paid_out_twice(run):

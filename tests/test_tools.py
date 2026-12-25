@@ -179,6 +179,7 @@ def test_order_lookup_returns_every_linked_source(tmp_path):
     output = get_transaction.invoke({"txn_id": "#4521"})
     assert "txn_id: led_#4521" in output
     assert "txn_id: stl_s1" in output
+    assert "₹27.14 (fee ₹23.00 + GST ₹4.14)" in output
 
 
 def test_summary_and_filtered_list(tmp_path):

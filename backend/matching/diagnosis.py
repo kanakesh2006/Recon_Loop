@@ -231,13 +231,16 @@ class Diagnoser:
             abs(settled - banked),
         )
 
-    @staticmethod
     def _charged_back(
+        self,
         order: CanonicalTransaction,
         reversal: CanonicalTransaction,
         bank: list[CanonicalTransaction],
     ) -> Diagnosis:
         where = "and debited by the bank" if bank else "with no bank debit yet"
+        settled = self.settlements.get(order.reference, [])
+        if all(s.txn_type == "chargeback" for s in settled):
+            where += "; these files hold no settlement of the original payment"
         return Diagnosis(
             "chargeback",
             f"order of {rupees(order.amount)} was reversed by a chargeback of "

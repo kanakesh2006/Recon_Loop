@@ -20,6 +20,7 @@ from langgraph.prebuilt import InjectedState
 
 from backend.agents.policy_search import search_policy_files
 from backend.ingestion.canonical import CanonicalTransaction
+from backend.ingestion.common import to_paise
 from backend.matching.amounts import FeeSchedule
 from backend.matching.events import order_id_from_txn_id
 from backend.matching.match_record import MatchRecord
@@ -182,6 +183,12 @@ def _format_transaction(txn: CanonicalTransaction) -> str:
     ):
         if raw.get(key):
             lines.append(f"{label}: {_clip(raw[key])}")
+    fee, tax = to_paise(raw.get("fee")), to_paise(raw.get("tax_on_fee"))
+    if fee and tax:
+        lines.append(
+            f"total charged by the gateway: {rupees(fee + tax)} "
+            f"(fee {rupees(fee)} + GST {rupees(tax)})"
+        )
     return "\n".join(lines)
 
 
