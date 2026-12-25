@@ -5,7 +5,7 @@ const STEPS = [
   },
   {
     title: "Match in tiers",
-    body: "Exact references first, then amount, date and UTR similarity. Fees, GST and bank credits are checked to the paisa.",
+    body: "Exact references first, then amount, date and UTR similarity. Fees, GST and bank credits must agree within ₹2.",
   },
   {
     title: "Explain what is left",
