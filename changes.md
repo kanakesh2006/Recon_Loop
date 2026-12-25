@@ -398,3 +398,13 @@ Congratulations on a flawless collaboration!
 **Removed:** unused Vite template images, its favicon (replaced with ours) and two hooks only tests used.
 
 **CI:** GitHub Actions now runs both test suites, lint, the build, the schema on Postgres and the Docker stack.
+
+---
+
+## [2026-12-25 13:11] — Pinecone embeddings and Supabase key changes
+
+**Claude:** Backend: 271 tests.
+
+1. **Embeddings moved from Hugging Face to Pinecone Inference** (`llama-text-embed-v2`, 768-d, same index, free plan). `HUGGING_FACE_API_KEY` and the `huggingface-hub` package are no longer used. Reseed with `python backend/agents/vector_store.py data/policies`; vectors live in a new namespace named after the model.
+2. **Schema grants access explicitly.** Since 30 October 2026 Supabase's API cannot see newly created tables without a grant, so saving decisions would have failed.
+3. **Use the Supabase secret key.** The legacy `anon` and `service_role` keys retire in early 2027. A public key in `SUPABASE_KEY` now produces a clear message; reads used to come back empty.

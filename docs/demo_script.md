@@ -5,9 +5,9 @@
 
 ## Pre-flight checklist (before the demo)
 
-- [ ] `.env` present with `GROQ_API_KEY`, `HUGGING_FACE_API_KEY`, `PINECONE_API_KEY`, `SUPABASE_URL`, `SUPABASE_KEY`
+- [ ] `.env` present with `GROQ_API_KEY`, `PINECONE_API_KEY`, `SUPABASE_URL`, `SUPABASE_KEY`
 - [ ] One fresh eval run completed: `.venv\Scripts\python backend\eval\run_eval.py` (writes `eval_report.md`, uploads the audit trail to Supabase). Check that it reports the upload: a paused Supabase project fails quietly into offline mode
-- [ ] `docs/schema.sql` applied, and `SUPABASE_KEY` set to the service role key
+- [ ] `docs/schema.sql` applied, and `SUPABASE_KEY` set to the project's secret key
 - [ ] Knowledge base seeded (again after any change in `data/policies`): `.venv\Scripts\python backend\agents\vector_store.py data\policies`
 - [ ] Terminal open at project root, venv activated
 - [ ] Browser tab ready at `http://localhost:5173` (after starting `run_dev.py`)

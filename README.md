@@ -55,8 +55,8 @@ Ground truth is fixed before the pipeline runs. The data is synthetic, so these 
 | Frontend | React 19 + TypeScript + Vite + Tailwind CSS v4 |
 | Matching Engine | Python, pandas, rapidfuzz (Decimal paise arithmetic) |
 | Audit Trail & DB | Supabase (PostgreSQL) |
-| RAG Vector Store | Pinecone Serverless (768-d, dual-embedding namespaces), with keyword search over the bundled policies as fallback |
-| Embeddings | Hugging Face Inference API (`BAAI/bge-base-en-v1.5`, fallback `all-MiniLM-L6-v2`) |
+| RAG Vector Store | Pinecone Serverless (768-d), with keyword search over the bundled policies as fallback |
+| Embeddings | Pinecone Inference (`llama-text-embed-v2`), covered by the free plan and the same API key |
 | Agent Framework | LangChain + LangGraph (ReAct), Groq `openai/gpt-oss-120b` (fallback `openai/gpt-oss-20b`) |
 | Observability | LangSmith tracing (opt-in) |
 | Synthetic Data | Python + Faker with a hand-authored edge-case injector |
@@ -73,10 +73,9 @@ SUPABASE_URL=...
 SUPABASE_KEY=...
 PINECONE_API_KEY=...
 GROQ_API_KEY=...
-HUGGING_FACE_API_KEY=...
 ```
 
-- For the audit trail: run [`docs/schema.sql`](docs/schema.sql) in the Supabase SQL editor (safe to re-run on an existing project). `SUPABASE_KEY` must be the **service role** key, because the schema enables row level security with no public access. Keep that key on the server.
+- For the audit trail: run [`docs/schema.sql`](docs/schema.sql) in the Supabase SQL editor (safe to re-run on an existing project). `SUPABASE_KEY` must be the project's **secret key** (`sb_secret_...`, under Settings > API Keys), because the schema shuts out public keys. The older `service_role` key also works until Supabase retires it in early 2027. Never put either in the frontend.
 
 `.env.example` also lists the optional settings: an access token, contracted fee rates, LLM explanation limit, upload size, CORS origins and tracing.
 
@@ -114,7 +113,7 @@ Open **http://localhost:5173** (API docs at **http://localhost:8000/docs**). To 
 ### Verification & Tests
 
 ```bash
-.venv\Scripts\python -m pytest                       # 264 tests, no network or keys needed
+.venv\Scripts\python -m pytest                       # 271 tests, no network or keys needed
 .venv\Scripts\python data\validate_ground_truth.py   # ground-truth sanity check
 cd frontend && npm run lint && npm test && npm run build
 ```
@@ -136,7 +135,7 @@ cd frontend && npm run lint && npm test && npm run build
 
 ## Security
 
-- **Access:** the API is open by default, and Docker and `run_dev.py` listen on this machine only. Before letting others reach it, set `ACCESS_TOKEN` in `.env` to a long random string. Every `/api` route then requires it and the dashboard asks for it. Serve it over HTTPS.
+- **Access:** the API is open by default, and Docker and `run_dev.py` listen on this machine only. Before letting others reach it, set `ACCESS_TOKEN` in `.env` to a long random string (`python -c "import secrets; print(secrets.token_urlsafe(32))"` makes one). Every `/api` route then requires it and the dashboard asks for it. Serve it over HTTPS.
 - **Cross-site requests:** writes from websites other than `CORS_ORIGINS` are refused.
 - **Untrusted files:** text in uploaded CSVs can reach the AI model. The copilot has read-only tools, and images and links in its answers are never rendered, so planted text cannot send data elsewhere.
 - **Third parties:** AI explanations and copilot questions send transaction details to Groq. Leave `GROQ_API_KEY` empty to keep everything local.
