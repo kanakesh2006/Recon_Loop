@@ -5,11 +5,13 @@ best pipeline status across all MatchRecords covering it (auto_matched >
 needs_review > exception). Events with no covering record count as exception.
 
 Routing accuracy alone would credit an order auto-matched to somebody else's
-settlement, so link accuracy separately checks that the linked rows are the true ones.
+settlement, so link accuracy separately checks that the linked rows are the true ones:
+all of them, and no others.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 import pandas as pd
@@ -46,30 +48,63 @@ class EvalMetrics:
     correctly_routed: int
     correctly_routed_rate: float
     honest_exceptions: list[dict] = field(default_factory=list)
-    exception_precision: float | None = None
-    exception_recall: float | None = None
-    link_accuracy: float | None = None
+    open_reviews: list[dict] = field(default_factory=list)
+    correctly_linked: int = 0
+    true_breaks: int = 0
+    caught_breaks: int = 0
+
+    @property
+    def exception_precision(self) -> float | None:
+        return _ratio(self.caught_breaks, self.exception_count)
+
+    @property
+    def exception_recall(self) -> float | None:
+        return _ratio(self.caught_breaks, self.true_breaks)
+
+    @property
+    def link_accuracy(self) -> float | None:
+        return _ratio(self.correctly_linked, self.auto_matched_count)
 
 
-def _linked_ids_by_order(records: list[MatchRecord]) -> dict[str, set[str]]:
-    linked: dict[str, set[str]] = {}
+_SOURCE_PREFIX = re.compile(r"^(stl|bnk_cr|bnk_dr)_")
+
+
+def _correctly_linked_orders(
+    records: list[MatchRecord], true_rows: dict[str, set[str]]
+) -> set[str]:
+    """Orders whose record joins exactly the true settlement and bank rows."""
+    correct: set[str] = set()
     for record in records:
+        orders, rows = set(), set()
         for txn_id in record.txn_ids:
             order_id = order_id_from_txn_id(txn_id)
-            if order_id is not None:
-                linked.setdefault(order_id, set()).update(record.txn_ids)
-    return linked
+            if order_id is None:
+                rows.add(_SOURCE_PREFIX.sub("", txn_id))
+            else:
+                orders.add(order_id)
+        if rows == set().union(*(true_rows.get(order, set()) for order in orders)):
+            correct |= orders
+    return correct
 
 
-def _is_correctly_linked(linked: set[str], settlement_id: str, bank_ref: str) -> bool:
-    return f"stl_{settlement_id}" in linked and bool(
-        linked & {f"bnk_cr_{bank_ref}", f"bnk_dr_{bank_ref}"}
-    )
+def _open_items(records: list[MatchRecord]) -> list[dict]:
+    return [
+        {
+            "txn_ids": list(record.txn_ids),
+            "rule_or_model": record.rule_or_model,
+            "details": dict(record.details),
+            "explanation": record.explanation,
+        }
+        for record in records
+    ]
 
 
 def _ratio(part: int, whole: int) -> float | None:
-    """None when there is nothing to measure, which is not the same as zero."""
-    return round(part / whole, 4) if whole else None
+    """None when there is nothing to measure, which is not the same as zero.
+
+    Never rounded here: rounding could turn a few errors into a perfect score.
+    """
+    return part / whole if whole else None
 
 
 # The one bucket each ground-truth label must land in. No partial credit: a genuine break
@@ -94,7 +129,11 @@ def evaluate_pipeline(
     if ground_truth.empty:
         raise ValueError(f"no ground-truth events in {ground_truth_path}")
     best_status = best_status_by_order(matching_result.records)
-    linked_ids = _linked_ids_by_order(matching_result.auto_matched)
+    true_rows = {
+        row.order_id: {row.settlement_id, row.bank_reference}
+        for row in ground_truth.itertuples()
+    }
+    linked_orders = _correctly_linked_orders(matching_result.auto_matched, true_rows)
 
     rows = []
     for _, gt_row in ground_truth.iterrows():
@@ -110,11 +149,7 @@ def evaluate_pipeline(
                 "pipeline_status": pipeline_status,
                 "correct": _is_correctly_routed(expected_status, pipeline_status),
                 "is_break": expected_status == "exception",
-                "linked": _is_correctly_linked(
-                    linked_ids.get(order_id, set()),
-                    gt_row["settlement_id"],
-                    gt_row["bank_reference"],
-                ),
+                "linked": order_id in linked_orders,
             }
         )
     events = pd.DataFrame(rows)
@@ -139,7 +174,7 @@ def evaluate_pipeline(
             exception=int(label_status_counts.get("exception", 0)),
             expected_status=str(group["expected_status"].iloc[0]),
             correctly_routed=label_correct,
-            accuracy=round(label_correct / label_total, 4) if label_total else 0.0,
+            accuracy=label_correct / label_total,
         )
 
     processing_time_ms = float(
@@ -149,38 +184,25 @@ def evaluate_pipeline(
         total_events / (processing_time_ms / 1000) if processing_time_ms > 0 else 0.0
     )
 
-    honest_exceptions = [
-        {
-            "txn_ids": list(record.txn_ids),
-            "rule_or_model": record.rule_or_model,
-            "details": dict(record.details),
-            "explanation": record.explanation,
-        }
-        for record in matching_result.exceptions
-    ]
-
     flagged = events["pipeline_status"] == "exception"
-    caught = int((flagged & events["is_break"]).sum())
     auto = events["pipeline_status"] == "auto_matched"
-
-    def _rate(count: int) -> float:
-        return round(count / total_events, 4) if total_events else 0.0
 
     return EvalMetrics(
         total_events=total_events,
         auto_matched_count=auto_matched,
         review_count=review,
         exception_count=exception,
-        match_rate=_rate(auto_matched),
-        review_rate=_rate(review),
-        exception_rate=_rate(exception),
+        match_rate=auto_matched / total_events,
+        review_rate=review / total_events,
+        exception_rate=exception / total_events,
         processing_time_ms=processing_time_ms,
         records_per_second=round(records_per_second, 2),
         per_category=per_category,
         correctly_routed=correctly_routed,
-        correctly_routed_rate=_rate(correctly_routed),
-        honest_exceptions=honest_exceptions,
-        exception_precision=_ratio(caught, int(flagged.sum())),
-        exception_recall=_ratio(caught, int(events["is_break"].sum())),
-        link_accuracy=_ratio(int((auto & events["linked"]).sum()), int(auto.sum())),
+        correctly_routed_rate=correctly_routed / total_events,
+        honest_exceptions=_open_items(matching_result.exceptions),
+        open_reviews=_open_items(matching_result.needs_review),
+        correctly_linked=int((auto & events["linked"]).sum()),
+        true_breaks=int(events["is_break"].sum()),
+        caught_breaks=int((flagged & events["is_break"]).sum()),
     )

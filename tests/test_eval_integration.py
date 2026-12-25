@@ -34,7 +34,7 @@ def test_full_eval_pipeline_on_generated_batch(tmp_path):
     metrics = evaluate_pipeline(result, str(out_dir / "ground_truth.csv"))
 
     assert metrics.total_events == 86
-    assert metrics.match_rate == round(81 / 86, 4)
+    assert metrics.match_rate == 81 / 86
     assert metrics.correctly_routed_rate == 1.0
     assert metrics.exception_precision == metrics.exception_recall == 1.0
     assert metrics.link_accuracy == 1.0
@@ -100,5 +100,6 @@ def test_run_eval_explains_exceptions_with_the_llm(tmp_path, monkeypatch):
 
     assert exit_code == 0
     text = report.read_text(encoding="utf-8")
-    assert "Explanation: Disputed." in text
+    assert "AI explanation: Disputed." in text
+    assert "### Exceptions (2)" in text and "### Waiting for review (5)" in text
     assert "## 8. Unseen Batches" in text

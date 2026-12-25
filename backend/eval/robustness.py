@@ -1,8 +1,8 @@
 """Multi-seed stress evaluation.
 
 One seed can flatter a matcher. This reruns the pipeline over many freshly generated
-batches that include breaks where the identifiers agree but the money does not, and
-pools the results. Seeds from FIRST_UNSEEN_SEED on were never used while the matching
+batches that add the generator's harder cases (STRESS_CASE_COUNTS), and pools the
+results. Seeds from FIRST_UNSEEN_SEED on were never used while the matching
 rules were being written; keep it that way by debugging on lower ones.
 """
 
@@ -99,21 +99,14 @@ def evaluate_seeds(seeds: range, count: int = 60) -> RobustnessResult:
             metrics = evaluate_pipeline(
                 run_batch(Path(directory)), str(Path(directory) / "ground_truth.csv")
             )
-        true_breaks = sum(
-            category.total
-            for category in metrics.per_category.values()
-            if category.expected_status == "exception"
-        )
         pooled.batches += 1
         pooled.events += metrics.total_events
         pooled.correctly_routed += metrics.correctly_routed
         pooled.auto_matched += metrics.auto_matched_count
-        pooled.correctly_linked += round(
-            (metrics.link_accuracy or 0) * metrics.auto_matched_count
-        )
-        pooled.true_breaks += true_breaks
+        pooled.correctly_linked += metrics.correctly_linked
+        pooled.true_breaks += metrics.true_breaks
         pooled.flagged += metrics.exception_count
-        pooled.caught += round((metrics.exception_recall or 0) * true_breaks)
+        pooled.caught += metrics.caught_breaks
         for label, category in metrics.per_category.items():
             totals = pooled.per_category.setdefault(label, [0, 0])
             totals[0] += category.total

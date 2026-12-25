@@ -82,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
 
     print("=== ReconLoop eval summary ===")
     print(f"match rate:        {metrics.match_rate:.2%}")
-    print(f"correctly routed:  {metrics.correctly_routed_rate:.2%}")
+    print(f"correctly routed:  {metrics.correctly_routed}/{metrics.total_events}")
     print(f"exceptions:        {metrics.exception_count}")
     print(f"throughput:        {metrics.records_per_second:,.0f} events/sec")
     if robustness:

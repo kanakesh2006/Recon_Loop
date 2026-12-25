@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from backend.eval.harness import evaluate_pipeline
+from backend.eval.harness import _ratio, evaluate_pipeline
 from backend.matching.match_record import build_match_record
 from backend.matching.pipeline import MatchingResult
 
@@ -64,9 +64,9 @@ def test_evaluate_pipeline_metrics(tmp_path: Path):
     assert metrics.auto_matched_count == 2
     assert metrics.review_count == 2
     assert metrics.exception_count == 2
-    assert metrics.match_rate == round(2 / 6, 4)
-    assert metrics.review_rate == round(2 / 6, 4)
-    assert metrics.exception_rate == round(2 / 6, 4)
+    assert metrics.match_rate == 2 / 6
+    assert metrics.review_rate == 2 / 6
+    assert metrics.exception_rate == 2 / 6
     assert metrics.processing_time_ms == 1000.0
     assert metrics.records_per_second == 6.0
 
@@ -79,7 +79,7 @@ def test_a_break_that_only_reaches_review_is_an_error(tmp_path: Path):
 
     # order_5 is missing from the results, and order_6 is a chargeback sent to review
     assert metrics.correctly_routed == 4
-    assert metrics.correctly_routed_rate == round(4 / 6, 4)
+    assert metrics.correctly_routed_rate == 4 / 6
 
 
 def test_per_category_accuracy(tmp_path: Path):
@@ -130,6 +130,11 @@ def test_honest_exceptions_shape(tmp_path: Path):
     assert entry["txn_ids"] == ["led_order_3"]
     assert entry["rule_or_model"] == "no_match_found"
     assert entry["details"]["reason"] == "no settlement or bank counterpart resolved"
+    assert [item["txn_ids"][0] for item in metrics.open_reviews] == [
+        "led_order_2",
+        "led_order_4#2",
+        "led_order_6",
+    ]
 
 
 def test_duplicate_best_status_is_auto(tmp_path: Path):
@@ -165,3 +170,21 @@ def test_auto_match_to_the_wrong_settlement_is_not_a_correct_link(tmp_path: Path
     result.auto_matched[0].txn_ids[1:] = ["stl_setl_5", "bnk_cr_NEFT/U5/RZPPAYOUT"]
 
     assert evaluate_pipeline(result, str(gt_path)).link_accuracy == 0.0
+
+
+def test_the_right_rows_plus_a_wrong_one_is_not_a_correct_link(tmp_path: Path):
+    gt_path = tmp_path / "ground_truth.csv"
+    gt_path.write_text(GROUND_TRUTH, encoding="utf-8")
+    result = _matching_result()
+    right = ["led_order_1", "stl_setl_1", "bnk_cr_NEFT/U1/RZPPAYOUT"]
+    result.auto_matched = [_record(right, "auto_matched")]
+    assert evaluate_pipeline(result, str(gt_path)).link_accuracy == 1.0
+
+    result.auto_matched = [
+        _record([*right, "bnk_cr_NEFT/U5/RZPPAYOUT"], "auto_matched")
+    ]
+    assert evaluate_pipeline(result, str(gt_path)).link_accuracy == 0.0
+
+
+def test_one_error_in_a_large_batch_is_not_rounded_away():
+    assert _ratio(29_999, 30_000) < 1

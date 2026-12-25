@@ -29,14 +29,31 @@ def _share(part: int, whole: int) -> str:
     return f"{_pct(part / whole if whole else None)} ({part:,}/{whole:,})"
 
 
+def _open_item_lines(items: list[dict]) -> list[str]:
+    lines = []
+    for index, item in enumerate(items, start=1):
+        details = item.get("details", {})
+        lines.append(
+            f"{index}. `{', '.join(item.get('txn_ids', []))}` — "
+            f"rule `{item.get('rule_or_model', 'unknown')}` — "
+            f"reason: {details.get('reason', 'no reason recorded')}"
+        )
+        explanation = (item.get("explanation") or "").strip()
+        # The rule-based text only repeats the reason above.
+        if explanation and details.get("explanation_source") == "llm":
+            lines.append(f"   AI explanation: {explanation}")
+    return lines
+
+
 def _robustness_section(result: RobustnessResult) -> list[str]:
     lines = [
         "## 8. Unseen Batches",
         "",
         f"{result.batches} further batches ({result.events:,} events) from seeds never "
-        "used while the matching rules were written, each with extra breaks where every "
-        "identifier agrees but the money does not. Ground truth comes from the "
-        "generator, as above.",
+        "used while the matching rules were written. Each adds harder cases: short "
+        "settlements, changed order amounts, overcharged fees, bank credits that are "
+        "short, missing or rounded, and same-price orders whose bank references are both "
+        "mistyped. Ground truth comes from the generator, as above.",
         "",
         "| Metric | Result |",
         "|---|---|",
@@ -73,10 +90,9 @@ def generate_markdown_report(
     lines.append("## 1. Executive Summary")
     lines.append("")
     lines.append(
-        "ReconLoop closed one full finance-ops reconciliation loop on a labeled "
-        "synthetic batch: ingestion of three heterogeneous sources, tiered matching, "
-        "and honest exception reporting — with every decision written to an "
-        "append-only audit trail."
+        "This report scores ReconLoop on a labeled synthetic batch: it reads three "
+        "differently formatted sources, matches them in tiers, and lists everything it "
+        "could not settle."
     )
     lines.append("")
     lines.append(f"**Overall auto-match rate: {_pct(metrics.match_rate)}**")
@@ -90,6 +106,11 @@ def generate_markdown_report(
         f"| Processing time | {metrics.processing_time_ms:.1f} ms (median run) |"
     )
     lines.append(f"| Throughput | {metrics.records_per_second:,.0f} events/sec |")
+    lines.append("")
+    lines.append(
+        "Measured on one machine. Speed changes with the hardware and with what else it "
+        "is running; the accuracy figures below do not."
+    )
     lines.append("")
     lines.append("## 3. Match Rate Breakdown")
     lines.append("")
@@ -151,28 +172,31 @@ def generate_markdown_report(
     )
     lines.append(
         f"| Link accuracy | {_pct(metrics.link_accuracy)} | "
-        "Of the auto-matches, how many joined the true settlement and bank rows? |"
+        "Of the auto-matches, how many joined exactly the true settlement and bank "
+        "rows? |"
     )
     lines.append("")
     lines.append("## 6. Honest Exception List")
     lines.append("")
     lines.append(
-        "Every record the system could not resolve, with the rule that fired and "
-        "the stated reason. Shown, not hidden."
+        "Every record the system did not settle by itself, with the rule that fired "
+        "and the stated reason. Shown, not hidden."
     )
     lines.append("")
-    if metrics.honest_exceptions:
-        for index, exc in enumerate(metrics.honest_exceptions, start=1):
-            reason = exc.get("details", {}).get("reason", "no reason recorded")
-            txn_ids = ", ".join(exc.get("txn_ids", []))
-            lines.append(
-                f"{index}. `{txn_ids}` — rule `{exc.get('rule_or_model', 'unknown')}` — reason: {reason}"
-            )
-            explanation = (exc.get("explanation") or "").strip()
-            if explanation:
-                lines.append(f"   Explanation: {explanation}")
-    else:
-        lines.append("No unresolved exceptions.")
+    lines.append(f"### Exceptions ({len(metrics.honest_exceptions)})")
+    lines.append("")
+    lines += _open_item_lines(metrics.honest_exceptions) or [
+        "No unresolved exceptions."
+    ]
+    lines.append("")
+    lines.append(f"### Waiting for review ({len(metrics.open_reviews)})")
+    lines.append("")
+    lines.append(
+        "This can exceed the review count in section 3, which counts orders: an extra "
+        "copy of a matched order is listed here as its own item."
+    )
+    lines.append("")
+    lines += _open_item_lines(metrics.open_reviews) or ["Nothing waiting for review."]
     lines.append("")
     lines.append("## 7. Methodology")
     lines.append("")
