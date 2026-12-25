@@ -1,4 +1,4 @@
-"""Run statistics, the review queue, and human resolutions."""
+"""Run statistics, matches, the review queue, and human resolutions."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query
 
 from backend.api.dependencies import get_repository
 from backend.api.schemas import (
+    MatchesResponse,
     QueueResponse,
     ResolveRequest,
     ResolveResponse,
@@ -33,6 +34,16 @@ def read_exceptions(
 ):
     """Open items of the latest run only, exceptions before reviews."""
     return repository.queue(limit, offset)
+
+
+@router.get("/matches", response_model=MatchesResponse)
+def read_matches(
+    repository: Repository,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    """Orders of the latest run that matched, with the rows and rule behind each."""
+    return repository.matches(limit, offset)
 
 
 @router.post("/exceptions/{match_id}/resolve", response_model=ResolveResponse)

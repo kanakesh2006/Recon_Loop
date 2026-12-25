@@ -10,7 +10,7 @@ order_2,,,pending,pending,no settlement yet
 order_3,setl_3,REV/U3/CHARGEBACK,exception,chargeback,reversal entry
 order_4,setl_4,NEFT/U4/RZPPAYOUT,matched,duplicate_id,entered twice
 order_5,setl_5,NEFT/U5/RZPPAYOUT,matched,clean_match,regular sale
-order_6,setl_6,REV/U6/CHARGEBACK,chargeback,chargeback,reversal entry
+order_6,setl_6,REV/U6/CHARGEBACK,exception,chargeback,reversal entry
 """
 
 
@@ -71,14 +71,15 @@ def test_evaluate_pipeline_metrics(tmp_path: Path):
     assert metrics.records_per_second == 6.0
 
 
-def test_correctly_routed_including_dual_accept_buckets(tmp_path: Path):
+def test_a_break_that_only_reaches_review_is_an_error(tmp_path: Path):
     gt_path = tmp_path / "ground_truth.csv"
     gt_path.write_text(GROUND_TRUTH, encoding="utf-8")
 
     metrics = evaluate_pipeline(_matching_result(), str(gt_path))
 
-    assert metrics.correctly_routed == 5
-    assert metrics.correctly_routed_rate == round(5 / 6, 4)
+    # order_5 is missing from the results, and order_6 is a chargeback sent to review
+    assert metrics.correctly_routed == 4
+    assert metrics.correctly_routed_rate == round(4 / 6, 4)
 
 
 def test_per_category_accuracy(tmp_path: Path):
@@ -103,8 +104,8 @@ def test_per_category_accuracy(tmp_path: Path):
     assert metrics.per_category["duplicate_id"].accuracy == 1.0
     chargeback = metrics.per_category["chargeback"]
     assert chargeback.total == 2
-    assert chargeback.correctly_routed == 2
-    assert chargeback.accuracy == 1.0
+    assert chargeback.correctly_routed == 1
+    assert chargeback.accuracy == 0.5
 
 
 def test_missing_order_counts_as_exception(tmp_path: Path):

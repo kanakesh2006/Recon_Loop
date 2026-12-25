@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field
 from backend.audit.repository import ResolutionAction
 
 DataSource = Literal["supabase", "memory"]
+# Open items per root cause, for each of the two open statuses.
+Causes = dict[Literal["exception", "needs_review"], dict[str, int]]
 
 
 class HealthResponse(BaseModel):
@@ -70,6 +72,22 @@ class QueueResponse(BaseModel):
     total: int
     exception_items: int
     review_items: int
+    causes: Causes
+    run_id: str
+    source: DataSource
+
+
+class Match(BaseModel):
+    match_id: str
+    txn_ids: list[str]
+    match_stage: str
+    confidence_score: float
+    rule_or_model: str
+
+
+class MatchesResponse(BaseModel):
+    matches: list[Match]
+    total: int
     run_id: str
     source: DataSource
 
@@ -145,6 +163,7 @@ class JobResult(BaseModel):
     queue_records: int
     exception_items: int
     review_items: int
+    causes: Causes
     exposure_paise: int
     processing_time_ms: float
     explained_by_llm: int

@@ -1,9 +1,9 @@
 """Stage 1 — exact matchers.
 
-Ledger <-> Settlement joins on `reference` (order_id = txn_ref). Amounts are
-NOT compared here: ledger amounts are gross, settlement amounts are net of
-fees, so a difference is expected (amounts.py verifies it once chains are built). Settlement <-> Bank joins on UTR (extracted
-from the bank reference string); amounts must be equal for a 1:1 match.
+Ledger <-> settlement joins on `reference` (order_id = txn_ref). Amounts are not
+compared here: ledger amounts are gross and settlement amounts are net of fees, so a
+difference is expected; amounts.py verifies it once chains are built. Settlement <-> bank
+joins on the UTR inside the bank reference, and amounts must be equal for a 1:1 match.
 """
 
 from __future__ import annotations

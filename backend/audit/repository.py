@@ -45,7 +45,8 @@ class RunRepository:
         self.audit = audit or AuditLogger()
         self._lock = threading.Lock()
         self._run: dict | None = None
-        self._rows: list[dict] = []
+        self._rows: list[dict] = []  # open items, in queue order
+        self._matched_rows: list[dict] = []
         self._run_is_audited = False
         self._resolutions: dict[str, dict] = {}
         self._unsaved_decisions: deque[dict] = deque(maxlen=_MAX_PAST_DECISIONS)
@@ -66,6 +67,10 @@ class RunRepository:
                 "started_at": datetime.now(timezone.utc).isoformat(),
             }
             self._rows = [AuditLogger.to_row(r, local_id) for r in result.queue]
+            self._matched_rows = [
+                AuditLogger.to_row(r, local_id)
+                for r in sorted(result.auto_matched, key=lambda r: r.txn_ids)
+            ]
             self._run_is_audited = persisted
             self._resolutions = {}
         return {
@@ -112,16 +117,7 @@ class RunRepository:
 
     def records(self, run_id: str) -> list[MatchRecord]:
         """Every match record of a stored run, open items in queue order."""
-        rows: list[dict] = []
-        while True:
-            page = self._query(
-                lambda c: _in_queue_order(
-                    c.table("audit_log").select("*").eq("run_id", run_id)
-                ).range(len(rows), len(rows) + _PAGE - 1)
-            ).data
-            rows += page or []
-            if len(page or []) < _PAGE:
-                return [_to_record(row) for row in rows]
+        return [_to_record(row) for row in self._all_rows(run_id, "*")]
 
     def queue(self, limit: int, offset: int = 0) -> dict:
         """Open items of the latest run, exceptions first, with their resolutions."""
@@ -129,20 +125,43 @@ class RunRepository:
         with self._lock:
             local_rows, resolutions = self._rows, dict(self._resolutions)
         if source == "memory":
-            rows, total = local_rows[offset : offset + limit], len(local_rows)
-            exceptions = sum(row["status"] == "exception" for row in local_rows)
+            rows, causes = local_rows[offset : offset + limit], _count_causes(
+                local_rows
+            )
         else:
-            rows, total = self._remote_queue(run["run_id"], limit, offset)
-            exceptions = self._count_exceptions(run["run_id"])
+            rows, _ = self._remote_page(run["run_id"], OPEN_STATUSES, limit, offset)
+            causes = _count_causes(
+                self._all_rows(run["run_id"], "status,details", OPEN_STATUSES)
+            )
             resolutions |= self._remote_resolutions([row["match_id"] for row in rows])
         items = [_present(row, resolutions) for row in rows]
-        causes = {item["details"].get("root_cause") for item in items} - {None, ""}
+        shown = {item["details"].get("root_cause") for item in items} - {None, ""}
+        exceptions, reviews = (sum(causes[status].values()) for status in OPEN_STATUSES)
         return {
             "exceptions": items,
-            "precedents": _summarize(self.past_decisions(causes)),
-            "total": total,
+            "precedents": _summarize(self.past_decisions(shown)),
+            "total": exceptions + reviews,
             "exception_items": exceptions,
-            "review_items": total - exceptions,
+            "review_items": reviews,
+            "causes": causes,
+            "run_id": run["run_id"],
+            "source": source,
+        }
+
+    def matches(self, limit: int, offset: int = 0) -> dict:
+        """Auto-matched records of the latest run. One can cover several orders."""
+        run, source = self._latest()
+        if source == "memory":
+            with self._lock:
+                stored = self._matched_rows
+            rows, total = stored[offset : offset + limit], len(stored)
+        else:
+            rows, total = self._remote_page(
+                run["run_id"], ("auto_matched",), limit, offset
+            )
+        return {
+            "matches": rows,
+            "total": total,
             "run_id": run["run_id"],
             "source": source,
         }
@@ -230,29 +249,36 @@ class RunRepository:
         )
         return response.data[0] if response.data else None
 
-    def _remote_queue(
-        self, run_id: str, limit: int, offset: int
+    def _all_rows(
+        self, run_id: str, columns: str, statuses: Iterable[str] = ()
+    ) -> list[dict]:
+        rows: list[dict] = []
+        while True:
+
+            def build(client):
+                query = client.table("audit_log").select(columns).eq("run_id", run_id)
+                if statuses:
+                    query = query.in_("status", list(statuses))
+                return _in_queue_order(query).range(len(rows), len(rows) + _PAGE - 1)
+
+            page = self._query(build).data or []
+            rows += page
+            if len(page) < _PAGE:
+                return rows
+
+    def _remote_page(
+        self, run_id: str, statuses: Iterable[str], limit: int, offset: int
     ) -> tuple[list[dict], int]:
         response = self._query(
             lambda c: _in_queue_order(
                 c.table("audit_log")
                 .select("*", count="exact")
                 .eq("run_id", run_id)
-                .in_("status", list(OPEN_STATUSES))
+                .in_("status", list(statuses))
             ).range(offset, offset + limit - 1)
         )
         rows = response.data or []
         return rows, response.count if response.count is not None else len(rows)
-
-    def _count_exceptions(self, run_id: str) -> int:
-        response = self._query(
-            lambda c: c.table("audit_log")
-            .select("match_id", count="exact")
-            .eq("run_id", run_id)
-            .eq("status", "exception")
-            .limit(1)
-        )
-        return response.count or 0
 
     def _remote_resolutions(self, match_ids: list[str]) -> dict[str, dict]:
         if not match_ids:
@@ -318,6 +344,14 @@ def _details(row: dict) -> dict:
         except json.JSONDecodeError:
             details = {}
     return details
+
+
+def _count_causes(rows: list[dict]) -> dict[str, dict[str, int]]:
+    """Open items per status and root cause."""
+    causes: dict[str, Counter] = {status: Counter() for status in OPEN_STATUSES}
+    for row in rows:
+        causes[row["status"]][_details(row).get("root_cause") or "unknown"] += 1
+    return {status: dict(counts) for status, counts in causes.items()}
 
 
 def _summarize(decisions: list[dict]) -> dict[str, dict]:

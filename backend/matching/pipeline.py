@@ -1,9 +1,9 @@
-"""Matching pipeline orchestrator.
+"""Matching pipeline orchestrator (LS = ledger to settlement, SB = settlement to bank).
 
-Sequence: ingest -> LS exact -> SB exact (all settlements) -> bundled ->
-SB fuzzy -> UTR breaks -> LS fuzzy -> assemble -> reconcile amounts -> attach
-chargebacks -> route -> diagnose -> stats. Assembly runs once after all settlement-side matching so each
-event chain becomes exactly one record.
+Sequence: ingest -> LS exact -> SB exact -> bundled payouts -> SB fuzzy -> UTR breaks ->
+LS fuzzy -> assemble -> reconcile amounts -> attach chargebacks -> route -> diagnose ->
+stats. Assembly runs once, after all settlement-side matching, so each event chain
+becomes exactly one record.
 """
 
 from __future__ import annotations
@@ -131,6 +131,13 @@ def _event_stats(result: MatchingResult, elapsed_ms: float) -> dict:
         "queue_records": len(result.queue),
         "exception_items": len(result.exceptions),
         "review_items": len(result.needs_review),
+        "causes": {
+            status: dict(Counter(r.details["root_cause"] for r in records))
+            for status, records in (
+                ("exception", result.exceptions),
+                ("needs_review", result.needs_review),
+            )
+        },
         "exposure_paise": sum(
             record.details.get("exposure_paise", 0) for record in result.exceptions
         ),

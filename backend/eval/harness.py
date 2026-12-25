@@ -72,19 +72,18 @@ def _ratio(part: int, whole: int) -> float | None:
     return round(part / whole, 4) if whole else None
 
 
-def _is_correctly_routed(
-    expected_status: str, label: str, pipeline_status: str
-) -> bool:
-    expected = str(expected_status).strip().lower()
-    if expected == "matched":
-        if label == "duplicate_id":
-            return pipeline_status in ("auto_matched", "needs_review")
-        return pipeline_status == "auto_matched"
-    if expected in ("pending", "review"):
-        return pipeline_status == "needs_review"
-    if expected in ("chargeback", "exception"):
-        return pipeline_status in ("exception", "needs_review")
-    return False
+# The one bucket each ground-truth label must land in. No partial credit: a genuine break
+# that only reaches review counts as an error.
+_EXPECTED_BUCKET = {
+    "matched": "auto_matched",
+    "pending": "needs_review",
+    "review": "needs_review",
+    "exception": "exception",
+}
+
+
+def _is_correctly_routed(expected_status: str, pipeline_status: str) -> bool:
+    return _EXPECTED_BUCKET.get(expected_status) == pipeline_status
 
 
 def evaluate_pipeline(
@@ -100,7 +99,7 @@ def evaluate_pipeline(
     rows = []
     for _, gt_row in ground_truth.iterrows():
         order_id = str(gt_row["order_id"])
-        expected_status = str(gt_row["expected_match_status"])
+        expected_status = str(gt_row["expected_match_status"]).strip().lower()
         label = str(gt_row["edge_case_label"])
         pipeline_status = best_status.get(order_id, "exception")
         rows.append(
@@ -109,10 +108,8 @@ def evaluate_pipeline(
                 "expected_status": expected_status,
                 "label": label,
                 "pipeline_status": pipeline_status,
-                "correct": _is_correctly_routed(
-                    expected_status, label, pipeline_status
-                ),
-                "is_break": expected_status.lower() in ("chargeback", "exception"),
+                "correct": _is_correctly_routed(expected_status, pipeline_status),
+                "is_break": expected_status == "exception",
                 "linked": _is_correctly_linked(
                     linked_ids.get(order_id, set()),
                     gt_row["settlement_id"],
