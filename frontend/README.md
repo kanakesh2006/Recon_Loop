@@ -5,7 +5,8 @@ React 19, TypeScript, Vite and Tailwind CSS v4. Setup for the whole project is i
 ```bash
 npm install
 npm run dev      # http://localhost:5173, expects the API on :8000
-npm run lint     # oxlint
+npm run lint     # oxlint and formatting (fix with `npm run format`)
+npm test         # vitest
 npm run build    # type-check and bundle
 ```
 
@@ -14,6 +15,7 @@ Set `VITE_API_BASE` to use an API at another address. It is baked in at build ti
 | Path | Contents |
 |---|---|
 | `src/api.ts` | Typed client for every endpoint, plus job progress (stream with polling fallback) |
+| `src/access.ts` | The API's access token, kept for the browser tab |
 | `src/pages/` | Landing page and upload flow |
 | `src/components/` | Dashboard, review queue, resolve form, copilot |
 | `src/hooks/` | Theme, hash navigation, voice input |

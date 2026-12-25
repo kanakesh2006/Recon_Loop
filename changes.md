@@ -378,3 +378,23 @@ Congratulations on a flawless collaboration!
 **Corrected claims:** "immutable" is now "append-only" and actually enforced; throughput is ~3,700/sec on 86 events and ~8,600/sec at 10,000 (was "~10,000/sec"); LangSmith tracing is opt-in because it sends transaction data; the landing page no longer says Pinecone does the fuzzy matching.
 
 **Not verified:** Docker images were not built (daemon not running), and no run was saved to a live Supabase project. `docs/schema.sql` was tested on PGlite instead, both fresh and as an upgrade.
+
+---
+
+## [2026-12-25 11:55] — Security review, dead code and learning from decisions
+
+**Claude:** Reviewed the branch for security, with independent checks of each finding. Backend: 264 tests. Frontend: 18 tests, its first.
+
+**Security**
+1. **Planted images in copilot answers (fixed).** Text hidden in an uploaded CSV could have made the model emit an image whose URL carried transaction data, which the browser would fetch. Images and links in answers are no longer rendered, and production builds have a Content-Security-Policy.
+2. **Forged reviewer decisions and open access to uploaded rows (fixed when `ACCESS_TOKEN` is set).** Every `/api` route can now require a shared token. Docker ports are published on localhost only. Names are still self-declared.
+3. Writes from other websites are refused, chat ids use cryptographic randomness, and questions without a session id are never remembered.
+4. Updated Vite and source-map-js (one critical and one high advisory). `orjson`, used only by the Pinecone client, has advisories without a fixed release yet.
+
+**Fixed:** the results page crashed on any upload with a skipped row, because the API returned objects where the page expected text. Added an error boundary.
+
+**New:** items show what reviewers usually decided for the same root cause; the choice is preselected and the agents can use it. `docs/schema.sql` gained `resolution_log.root_cause`; re-running the file upgrades an existing database. Decisions that miss the audit log are now labelled.
+
+**Removed:** unused Vite template images, its favicon (replaced with ours) and two hooks only tests used.
+
+**CI:** GitHub Actions now runs both test suites, lint, the build, the schema on Postgres and the Docker stack.

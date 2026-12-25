@@ -146,6 +146,7 @@ ReconLoop is differentiated on three specific axes the shipped products don't co
 ```json
 {
   "match_id": "string",
+  "root_cause": "copied from the match record",
   "action": "approved | corrected | written_off | escalated",
   "note": "string",
   "resolved_by": "self-declared name",
@@ -203,7 +204,7 @@ Generate a labeled dataset where you **know the ground truth** before the pipeli
 - [x] "One failure handled gracefully" — a specific, demoable case where the system correctly identifies it *cannot* resolve something and says so, rather than guessing
 
 **Stretch (only if core is fully solid):**
-- [ ] Learn-from-correction loop (human resolves an exception → gets added to the RAG knowledge base for next time)
+- [x] Learn-from-correction loop (human resolves an exception → the decision is shown, preselected and given to the agents for later items with the same root cause)
 - [ ] Live Razorpay test-mode API pull instead of static CSV
 
 ---

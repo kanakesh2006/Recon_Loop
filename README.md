@@ -28,7 +28,7 @@ The core challenge in automated finance operations is **verification capacity**:
 2. **Tiered Reconciliation Engine**: Exact key matching (order ID to transaction reference, UTR extraction), then fuzzy matching (amount tolerance, date windows, RapidFuzz reference similarity, bundled payouts). A matching ID is not enough: order amount, gateway fee, GST and bank credit are checked against each other, so a short settlement or an overcharged fee is flagged.
 3. **Confidence-Based Routing**: Every order ends up auto-matched, in review, or as an exception. Decisions are persisted to Supabase, where database triggers reject updates and deletes.
 4. **Root-Cause Explainer**: Each open item gets a diagnosed root cause, the amount at stake, a suggested action and a policy reference. A LangGraph ReAct agent then writes a cited explanation with a **confidence score** for the largest breaks. Items are labelled as explained by AI or by rules.
-5. **Human Resolution**: Reviewers approve, correct, write off or escalate an item from the dashboard. Each decision is appended to the audit trail; the original record is never changed.
+5. **Human Resolution**: Reviewers approve, correct, write off or escalate an item from the dashboard. Each decision is appended to the audit trail; the original record is never changed. Later items with the same root cause show what reviewers usually decided, and the AI sees it too.
 6. **Conversational Copilot (Voice & Text)**: Ask about the batch that was just processed ("Why is order #4521 short?"). Voice input uses the Web Speech API.
 7. **Streaming Progress**: Server-Sent Events, with a polling fallback if the stream drops.
 
@@ -78,7 +78,7 @@ HUGGING_FACE_API_KEY=...
 
 - For the audit trail: run [`docs/schema.sql`](docs/schema.sql) in the Supabase SQL editor (safe to re-run on an existing project). `SUPABASE_KEY` must be the **service role** key, because the schema enables row level security with no public access. Keep that key on the server.
 
-`.env.example` also lists the optional settings: contracted fee rates, LLM explanation limit, upload size, CORS origins and tracing.
+`.env.example` also lists the optional settings: an access token, contracted fee rates, LLM explanation limit, upload size, CORS origins and tracing.
 
 ### Option A: Docker (One Command)
 
@@ -114,9 +114,9 @@ Open **http://localhost:5173** (API docs at **http://localhost:8000/docs**). To 
 ### Verification & Tests
 
 ```bash
-.venv\Scripts\python -m pytest                       # 241 tests, no network or keys needed
+.venv\Scripts\python -m pytest                       # 264 tests, no network or keys needed
 .venv\Scripts\python data\validate_ground_truth.py   # ground-truth sanity check
-cd frontend && npm run lint && npm run build         # lint, type-check, bundle
+cd frontend && npm run lint && npm test && npm run build
 ```
 
 `backend/eval/run_eval.py` regenerates the labeled batch (seeded, deterministic), reruns the pipeline, recomputes metrics against ground truth, runs 25 stress batches, and updates `eval_report.md`. Add `--no-llm` or `--no-upload` to skip the external services.
@@ -134,9 +134,16 @@ cd frontend && npm run lint && npm run build         # lint, type-check, bundle
 | `POST /api/process/start`, `POST /api/process/sample` | Reconcile uploaded files, or the sample batch |
 | `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream` | Job status, polled or streamed |
 
+## Security
+
+- **Access:** the API is open by default, and Docker and `run_dev.py` listen on this machine only. Before letting others reach it, set `ACCESS_TOKEN` in `.env` to a long random string. Every `/api` route then requires it and the dashboard asks for it. Serve it over HTTPS.
+- **Cross-site requests:** writes from websites other than `CORS_ORIGINS` are refused.
+- **Untrusted files:** text in uploaded CSVs can reach the AI model. The copilot has read-only tools, and images and links in its answers are never rendered, so planted text cannot send data elsewhere.
+- **Third parties:** AI explanations and copilot questions send transaction details to Groq. Leave `GROQ_API_KEY` empty to keep everything local.
+
 ## Known Limits
 
-- **No authentication.** Anyone who can reach the API can read and resolve items, and reviewer names are self-declared. Put it behind a login before exposing it.
+- **One shared token, no user accounts.** Reviewer names are self-declared, and everyone with access sees the same latest batch.
 - Jobs and the offline copy of the latest run live in one server process, so run a single worker.
 - Groq's free tier allows 8,000 tokens a minute. A few copilot questions in a row can hit it; the app says so and recovers.
 
