@@ -15,13 +15,22 @@ export function humanize(value: string): string {
 
 const MAX_CAUSES = 3;
 
-/** What a count is made of, so the parts always add up to it: "3 pending settlement, 2 …". */
+/** "2 fee overcharges", "1 net mismatch" */
+function countOf(cause: string, count: number): string {
+  if (count === 1) return `1 ${cause.replaceAll("_", " ")}`;
+  if (cause === "closed_order_paid") return `${count} closed orders paid`;
+  if (cause === "settlement_rejected") return `${count} settlements rejected`;
+  const plural = cause.replace(/y$/, "ie").replace(/ch$/, "che");
+  return `${count} ${plural.replaceAll("_", " ")}s`;
+}
+
+/** What a count is made of, so the parts always add up to it: "3 pending settlements, 2 …". */
 export function describeCauses(causes: Record<string, number>): string {
   const ranked = Object.entries(causes).sort(([, a], [, b]) => b - a);
   if (ranked.length === 0) return "Nothing to check";
   const shown = ranked.length > MAX_CAUSES ? ranked.slice(0, MAX_CAUSES - 1) : ranked;
   const others = ranked.slice(shown.length).reduce((sum, [, count]) => sum + count, 0);
-  const parts = shown.map(([cause, count]) => `${count} ${cause.replaceAll("_", " ")}`);
+  const parts = shown.map(([cause, count]) => countOf(cause, count));
   return [...parts, ...(others ? [`${others} other`] : [])].join(", ");
 }
 

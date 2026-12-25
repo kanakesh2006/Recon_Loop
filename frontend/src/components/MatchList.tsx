@@ -17,11 +17,11 @@ const RULES: Record<string, string> = {
   no_payment_due: "cancelled or failed order, no money moved",
 };
 
-const describeRule = (rule: string) =>
-  rule
-    .split("+")
-    .map((part) => RULES[part] ?? part.replaceAll("_", " "))
-    .join("; ");
+const describeRule = (rule: string) => {
+  const parts = rule.split("+").map((part) => RULES[part] ?? part.replaceAll("_", " "));
+  // "same order ID, settled late" already says "same order ID".
+  return parts.filter((part) => !parts.some((other) => other.startsWith(`${part},`))).join("; ");
+};
 
 /** Every order that matched, with the rows and evidence behind it. */
 export default function MatchList({ runId, orders }: { runId: string; orders: number }) {

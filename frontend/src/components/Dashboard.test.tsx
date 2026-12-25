@@ -85,7 +85,7 @@ it("counts the same items in the cards and in the list", async () => {
   await show();
   expect(card("Needs review").getByText("3")).toBeTruthy();
   expect(
-    card("Needs review").getByText("2 duplicate ledger entry, 1 pending settlement"),
+    card("Needs review").getByText("2 duplicate ledger entries, 1 pending settlement"),
   ).toBeTruthy();
   expect(card("Exceptions").getByText("1")).toBeTruthy();
   expect(card("Exceptions").getByText("1 chargeback")).toBeTruthy();
