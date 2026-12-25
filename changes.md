@@ -434,3 +434,34 @@ Congratulations on a flawless collaboration!
 - When the main model's daily quota ran out, the app gave up instead of waiting a few seconds for the backup model. Each model's wait is now tracked separately.
 
 **Changed policy text:** reseed with `python backend/agents/vector_store.py data/policies`.
+
+---
+
+## [2026-12-25 16:35] — Clearer counts, a spare batch, stricter evaluation and a demo
+
+**Claude:** Backend: 403 tests. Frontend: 25 tests.
+
+**Reported issue: cards looked inconsistent.** "Needs review" showed 5 with "3 orders not matched" beneath it: two different counts on one card. Each card now lists what its number is made of, such as "3 pending settlements, 2 duplicate ledger entries".
+
+**Copilot mistakes found while recording the demo (fixed)**
+- Asked for the costliest exception, it named a pending order. Exceptions and reviews no longer share one total.
+- It once said a run had no exceptions, because searching for "exceptions" found nothing. Plurals now work, and an empty result says what is open.
+- It said a chargeback could not be recovered. It may no longer predict outcomes.
+- ReconLoop's own advice for pending orders was hidden from it as suspicious text.
+
+**Evaluation**
+- Scoring is strict: a genuine break that only reaches review now counts as an error.
+- 200 batches from unused seeds replace the 25 stress batches: 21,197 of 21,200 orders as expected, no order joined to the wrong rows. Results below 100% are never rounded up to it.
+- Speed is the median of 9 runs. Single runs varied too much to quote.
+
+**New**
+- **Matched** view and `GET /api/matches`: every matched order with its rows and evidence.
+- `data/samples_spare`: 106 orders with more kinds of break. `data/README.md` lists what both batches should show.
+- `docs/demo.gif` and `docs/demo.mp4`, recorded on the sample files with a temporary database.
+
+**Corrected**
+- `architecture.png` described parts this project never had (Claude Agent SDK, GST invoices, a tax-line matcher). Both images are redrawn from the code, and the PNG is exported from the SVG.
+- Claims in the docs: matching uses rules, not ML; the data is synthetic, not from Razorpay's test mode; amounts must agree within ₹2, not "to the paisa".
+- IDs appear as in the uploaded files, rupees use Indian grouping, and sample customers have Indian names. Order IDs and amounts did not change.
+
+**Changed policy text:** reseed with `python backend/agents/vector_store.py data/policies`.

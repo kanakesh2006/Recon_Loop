@@ -49,15 +49,15 @@ Razorpay already runs two reconciliation products in production:
 Both are **two-way** (bank ↔ one settlement source), **single-merchant**, **UI/screenshot-driven** tools. A submission that rebuilds this will read as a weaker clone of something the judges already use internally.
 
 ReconLoop is differentiated on three specific axes the shipped products don't cover:
-1. **N-way reconciliation** — 3-4 heterogeneous sources at once (internal ledger, gateway settlement, bank statement, optionally tax lines), not a single bank-vs-settlement pair.
+1. **N-way reconciliation** — three heterogeneous sources at once (internal ledger, gateway settlement, bank statement), not a single bank-vs-settlement pair.
 2. **Explainability, not just detection** — every exception gets a grounded, cited, plain-English explanation of *why* it broke, not just a flag.
-3. **Provable rigor** — a held-out labeled batch with an honest exception list, matching exactly what the evaluation bar asks for and what most hackathon submissions will skip.
+3. **Provable rigor** — 200 labelled batches the rules were never tuned on, plus an honest exception list, matching exactly what the evaluation bar asks for and what most hackathon submissions will skip.
 
 ---
 
 ## 3. Solution Overview
 
-**One-line pitch:** *ReconLoop ingests order, settlement, and bank data from three different formats, auto-matches them through a tiered rules+ML engine, and — where the shipped Razorpay tools stop at "here's a mismatch" — uses a RAG-grounded agent to explain why each exception happened and lets a finance user ask about it conversationally, with every decision logged to an audit trail and proven against a held-out labeled batch.*
+**One-line pitch:** *ReconLoop ingests order, settlement, and bank data from three different formats, auto-matches them through tiered rules and fuzzy matching, and — where the shipped Razorpay tools stop at "here's a mismatch" — uses a RAG-grounded agent to explain why each exception happened and lets a finance user ask about it conversationally, with every decision logged to an audit trail and measured on labelled batches it was never tuned on.*
 
 **The one finance-ops loop being closed:** *Detect a reconciliation break → explain it with grounded evidence → let a human resolve it fast (or auto-resolve high-confidence cases) → log everything for audit.*
 
@@ -71,19 +71,20 @@ ReconLoop is differentiated on three specific axes the shipped products don't co
 
 **Layer 1 — Data Sources**
 - Internal order/ledger records (what the merchant's system thinks happened)
-- Razorpay test-mode settlement data (payment gateway's record of what settled)
+- Razorpay-style settlement report, synthetic (payment gateway's record of what settled)
 - Bank statement feed, as CSV (what actually hit the bank account)
-- Dynamic drag-and-drop CSV upload with column-pair auto-detection and manual category override
+- Drag-and-drop CSV upload that detects each file's type from its columns, with a manual override
 - A synthetic data generator produces all of the above with realistic, deliberately-broken edge cases baked in (see Section 6)
 
 **Layer 2 — Ingestion & Normalization**
-- A schema mapper takes 3-4 differently-shaped sources (different column names, date formats, currency representations) and maps them into one **canonical transaction schema** (amounts in integer paise, typed direction, source-prefixed IDs)
+- A schema mapper takes three differently-shaped sources (different column names, date formats, currency representations) and maps them into one **canonical transaction schema** (amounts in integer paise, typed direction, source-prefixed IDs)
 - This layer is what makes "multi-source" actually true rather than three separate two-way matchers bolted together
 
 **Layer 3 — Tiered Matching Engine**
-- **Stage 1 — Exact match:** transaction ID / UTR + amount + date. Cheapest, highest-confidence, run first.
-- **Stage 2 — Fuzzy match:** tolerance bands for amount (fee/rounding drift), sliding-window date matching (settlement delay), token-based reference matching, one-to-many handling for bundled payouts.
-- **Stage 3 — Confidence scorer:** combines signals from stages 1-2 into a single confidence score per candidate match, checks that order amount, fee, GST and bank credit agree, and routes each transaction into **auto-matched** (94.2% match rate), **needs review**, or **exception**.
+- **Stage 1 — Exact match:** order ID between ledger and settlement; UTR and equal amount between settlement and bank. Cheapest, highest-confidence, run first.
+- **Stage 2 — Fuzzy match:** tolerance bands for amount (fee/rounding drift), sliding-window date matching (settlement delay), UTR similarity (RapidFuzz), one-to-many handling for bundled payouts.
+- **Stage 3 — Amount checks and routing:** checks that order amount, fee, GST, net and bank credit agree within ₹2, joins chargebacks to the order they reverse, and routes each order by confidence into **auto-matched**, **needs review**, or **exception**. No AI model takes part in matching.
+- **Diagnosis:** every open item gets a root cause, the amount at stake, a suggested action and a policy reference, with or without an LLM.
 
 **Layer 4 — Agentic Reasoning (built on LangGraph ReAct Agent + Groq)**
 - **Vector store / RAG knowledge base:** Pinecone Serverless (768-d, embedded with Pinecone's `llama-text-embed-v2`), containing fee schedules, refund/chargeback policy docs, amount-mismatch and settlement delay rules. If it is unavailable, the same files are searched by keyword.
@@ -92,10 +93,11 @@ ReconLoop is differentiated on three specific axes the shipped products don't co
 
 **Layer 5 — Audit Trail & Evaluation Harness**
 - **Append-only audit log:** Supabase (PostgreSQL), with triggers that reject changes to history, stores every match/no-match decision, rule/model fired, confidence score, timestamp, and LLM explanations.
-- **Evaluation harness:** runs the full pipeline against a held-out 86-record batch and reports match rate (94.2%), 100% routing accuracy, throughput (~6.5k events/sec at 10,000 events), exception precision/recall, robustness across 25 stress seeds, and an **honest exception list**.
+- **Evaluation harness:** scores the 86-order sample batch (94.2% auto-matched, 86 of 86 in the expected bucket) and 200 unseen batches (21,197 of 21,200, with no order joined to the wrong rows). It also reports speed (3,000 to 7,500 orders/sec at 10,000 orders), exception precision/recall and an **honest exception list**.
 
 **Layer 6 — Interface**
-- React 19 + TypeScript + Vite + Tailwind CSS v4 dashboard: matched ledger view, exception queue with AI confidence badges, and real-time Server-Sent Events (SSE) streaming.
+- React 19 + TypeScript + Vite + Tailwind CSS v4 dashboard: open items with their explanation and decision, matched orders with the evidence behind each, the copilot, and live progress over Server-Sent Events (SSE).
+- Every request goes through the API's access checks: optional token, cross-site guard, size and question limits.
 
 ---
 
@@ -127,7 +129,7 @@ ReconLoop is differentiated on three specific axes the shipped products don't co
   "match_stage": "exact | fuzzy | unmatched",
   "confidence_score": 0.0,
   "status": "auto_matched | needs_review | exception",
-  "rule_or_model": "string, e.g. exact_id_amount_date | fuzzy_token_v1",
+  "rule_or_model": "string, e.g. exact_ledger_settlement_ref+exact_settlement_bank_utr",
   "matched_at": "ISO-8601",
   "explanation": "LLM or rule-based text for every open item",
   "details": {
@@ -162,7 +164,9 @@ ReconLoop is differentiated on three specific axes the shipped products don't co
 
 This is the part that satisfies "measured accuracy" and "honest exception list" — treat it as seriously as the matching engine itself.
 
-### Building the held-out batch (50+ records minimum)
+### Building the labelled batches (50+ records minimum)
+
+Two batches ship in `data/` ([guide](data/README.md)), and the evaluation generates 200 more from seeds never used while writing the rules. Those add 7 harder cases, listed in `docs/raw_schemas.md`.
 
 Generate a labeled dataset where you **know the ground truth** before the pipeline ever sees it. Deliberately inject these edge cases, in roughly this mix:
 
@@ -195,7 +199,7 @@ Generate a labeled dataset where you **know the ground truth** before the pipeli
 - [x] Tiered matching engine (exact → fuzzy → confidence scoring)
 - [x] Exception queue with RAG-grounded explanations
 - [x] Append-only audit trail for every decision, including human resolutions
-- [x] Evaluation harness against held-out labeled batch, with reported metrics
+- [x] Evaluation harness against a labelled sample and 200 unseen batches, with reported metrics
 - [x] Dashboard showing matched ledger + exceptions + metrics
 
 **High-value additions (strong differentiators if time allows):**
@@ -214,14 +218,14 @@ Generate a labeled dataset where you **know the ground truth** before the pipeli
 | Layer | Tool | Description |
 |---|---|---|
 | Backend API | FastAPI + Uvicorn | Server-Sent Events (SSE) streaming progress & REST endpoints |
-| Frontend | React 19 + TypeScript + Vite + Tailwind CSS v4 | Dynamic upload, glassmorphism dashboard, Web Speech API voice copilot |
+| Frontend | React 19 + TypeScript + Vite + Tailwind CSS v4 | Upload with file checks, dashboard, copilot by text or voice (Web Speech API) |
 | Matching engine | Python, pandas, rapidfuzz | Tiered exact key & fuzzy reference matching (integer paise arithmetic) |
 | Audit trail & Database | Supabase (PostgreSQL) | Append-only audit log, match records, explanations, human resolutions |
 | Vector store (RAG) | Pinecone Serverless | 768-d index, one namespace per embedding model |
 | Embeddings | Pinecone Inference | `llama-text-embed-v2` (768-d) |
 | Agent Framework | LangChain + LangGraph | ReAct Agent with opt-in LangSmith tracing & bounded per-session memory |
 | LLMs | Groq API | Primary: `openai/gpt-oss-120b`, Fallback: `openai/gpt-oss-20b` |
-| Synthetic data | Python + Faker | Seeded 86-event held-out batch with 8 edge-case categories |
+| Synthetic data | Python + Faker | Seeded, labelled batches: 8 edge cases, plus 7 harder ones for the unseen batches |
 
 ---
 
@@ -230,12 +234,14 @@ Generate a labeled dataset where you **know the ground truth** before the pipeli
 ```
 reconloop/
 ├── README.md                            # problem, solution, how to run, metrics summary
-├── architecture.svg                     # system architecture diagram
+├── architecture.svg, architecture.png   # system architecture diagram (the PNG is exported from the SVG)
 ├── data/
-│   ├── generate_synthetic.py            # produces labeled held-out batch
+│   ├── README.md                        # what each batch contains and should show
+│   ├── generate_synthetic.py            # produces the labelled batches
 │   ├── validate_ground_truth.py         # ground-truth sanity check
 │   ├── policies/                        # RAG knowledge base documents
-│   └── samples/                         # generated raw CSVs + ground_truth.csv
+│   ├── samples/                         # the sample batch: three CSVs + ground_truth.csv
+│   └── samples_spare/                   # a second, harder batch
 ├── backend/
 │   ├── ingestion/                       # schema mappers per source (ledger, settlement, bank)
 │   ├── matching/                        # exact, fuzzy, confidence router pipeline
@@ -245,7 +251,7 @@ reconloop/
 │   └── api/                             # FastAPI routes, background jobs, schemas
 ├── frontend/                            # React 19 + Tailwind v4 dashboard & chat UI
 ├── tests/                               # backend test suite
-├── docs/                                # database schema, raw formats, demo script
+├── docs/                                # database schema, raw formats, demo script and recording
 ├── eval_report.md                       # generated: full measured evaluation
 └── run_dev.py                           # starts backend + frontend together
 ```
@@ -254,7 +260,7 @@ reconloop/
 
 ## 10. Suggested Build Sequence
 
-1. **Data first.** Build the synthetic data generator and the held-out labeled batch before writing any matching logic. If you don't know ground truth up front, you can't measure anything honestly later.
+1. **Data first.** Build the synthetic data generator and the labelled batches before writing any matching logic. If you don't know ground truth up front, you can't measure anything honestly later.
 2. **Canonical schema + ingestion.** Get all 3 sources normalized into one shape.
 3. **Exact matcher.** Get the easy 40-60% working and logged to the audit trail.
 4. **Fuzzy matcher + confidence scorer.** This is where most of the match-rate gain comes from — budget real time here.
@@ -272,7 +278,7 @@ reconloop/
 |---|---|
 | Synthetic data looks too clean / doesn't stress the system | Deliberately author edge cases (Section 6) before building the matcher; don't generate purely random data |
 | RAG explanations sound plausible but are wrong (hallucination) | Always cite the specific source record/policy doc the explanation is grounded in; if no grounding exists, the agent should say "insufficient information" rather than guess |
-| Over-claiming accuracy | Report the real number from the held-out batch, including the exception list — the track explicitly penalizes cherry-picking |
+| Over-claiming accuracy | Report the real number from the unseen batches, including the exception list — the track explicitly penalizes cherry-picking |
 | Running out of time before the Q&A copilot / tax-matcher extensions | These are explicitly scoped as "high-value additions," not core — the core pipeline (Section 7) must work standalone first |
 
 ---
