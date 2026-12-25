@@ -11,6 +11,7 @@ export const jobResult: JobResult = {
   queue_records: 1,
   exception_items: 1,
   review_items: 0,
+  causes: { exception: { chargeback: 1 }, needs_review: {} },
   exposure_paise: 137300,
   processing_time_ms: 4,
   explained_by_llm: 0,

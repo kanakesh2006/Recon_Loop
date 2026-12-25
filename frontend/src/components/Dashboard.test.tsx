@@ -1,4 +1,5 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Queue, QueueItem, RunStats } from "../api";
 import { json, mockApi } from "../test-utils";
@@ -43,6 +44,10 @@ const queue: Queue = {
   total: 4,
   exception_items: 1,
   review_items: 3,
+  causes: {
+    exception: { chargeback: 1 },
+    needs_review: { pending_settlement: 1, duplicate_ledger_entry: 2 },
+  },
   run_id: "run-1",
   source: "supabase",
 };
@@ -52,6 +57,20 @@ const show = async (overrides: Partial<RunStats> = {}) => {
   mockApi({
     "/api/stats": () => json({ ...stats, ...overrides }),
     "/api/exceptions?limit=50&offset=0": () => json(queue),
+    "/api/matches?limit=100&offset=0": () =>
+      json({
+        run_id: "run-1",
+        total: 1,
+        matches: [
+          {
+            match_id: "m",
+            txn_ids: ["led_order_9", "stl_setl_9", "bnk_cr_NEFT/U9/X"],
+            match_stage: "exact",
+            confidence_score: 1,
+            rule_or_model: "exact_ledger_settlement_ref+exact_settlement_bank_utr",
+          },
+        ],
+      }),
   });
   render(<Dashboard onUpload={vi.fn()} />);
   await screen.findByText("Showing 4 of 4 items");
@@ -65,9 +84,21 @@ const card = (label: string) =>
 it("counts the same items in the cards and in the list", async () => {
   await show();
   expect(card("Needs review").getByText("3")).toBeTruthy();
-  expect(card("Needs review").getByText("1 order not matched")).toBeTruthy();
+  expect(
+    card("Needs review").getByText("2 duplicate ledger entry, 1 pending settlement"),
+  ).toBeTruthy();
   expect(card("Exceptions").getByText("1")).toBeTruthy();
+  expect(card("Exceptions").getByText("1 chargeback")).toBeTruthy();
   expect(screen.queryByText("This run is not saved")).toBeNull();
+});
+
+it("shows the rows and evidence behind each match", async () => {
+  await show();
+  await userEvent.click(screen.getByRole("button", { name: "Matched" }));
+  expect(await screen.findByText("order_9")).toBeTruthy();
+  expect(screen.getByText("NEFT/U9/X")).toBeTruthy();
+  expect(screen.getByText(/same order ID; same UTR and amount/)).toBeTruthy();
+  expect(screen.getByText(/1 of 1 matches, covering 81 orders/)).toBeTruthy();
 });
 
 it("gives the reason when a run is not saved", async () => {

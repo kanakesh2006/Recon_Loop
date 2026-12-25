@@ -60,6 +60,9 @@ export interface QueueItem {
   resolution: Resolution | null;
 }
 
+/** Open items per root cause, for each open status. */
+export type Causes = Record<QueueItem["status"], Record<string, number>>;
+
 export interface Queue {
   exceptions: QueueItem[];
   precedents: Record<string, Precedent | undefined>;
@@ -67,8 +70,23 @@ export interface Queue {
   /** Counts for the whole run, not just the loaded page. */
   exception_items: number;
   review_items: number;
+  causes: Causes;
   run_id: string;
   source: DataSource;
+}
+
+export interface Match {
+  match_id: string;
+  txn_ids: string[];
+  match_stage: string;
+  confidence_score: number;
+  rule_or_model: string;
+}
+
+export interface MatchPage {
+  matches: Match[];
+  total: number;
+  run_id: string;
 }
 
 export interface FilePreview {
@@ -91,6 +109,7 @@ export interface JobResult {
   queue_records: number;
   exception_items: number;
   review_items: number;
+  causes: Causes;
   exposure_paise: number;
   processing_time_ms: number;
   explained_by_llm: number;
@@ -161,6 +180,9 @@ export const fetchStats = (signal?: AbortSignal) => request<RunStats>("/api/stat
 
 export const fetchQueue = (limit: number, offset = 0, signal?: AbortSignal) =>
   request<Queue>(`/api/exceptions?limit=${limit}&offset=${offset}`, { signal });
+
+export const fetchMatches = (limit: number, offset = 0, signal?: AbortSignal) =>
+  request<MatchPage>(`/api/matches?limit=${limit}&offset=${offset}`, { signal });
 
 export const resolveItem = (
   matchId: string,

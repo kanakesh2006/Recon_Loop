@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { sendChatMessage } from "../api";
 import { useSpeechInput } from "../hooks/useSpeechInput";
+import SafeMarkdown from "./SafeMarkdown";
 
 interface ChatMessage {
   id: number;
@@ -25,10 +24,6 @@ const BUBBLES = {
 // Whoever knows this id can continue the conversation, so it must be unguessable.
 const newSessionId = () =>
   Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join("-");
-
-// Answers can quote uploaded data. An image or link in one could be planted there to
-// leak the conversation to another site, so neither is ever rendered.
-const BLOCKED_ELEMENTS = ["img", "a"];
 
 interface CopilotChatProps {
   input: string;
@@ -83,19 +78,7 @@ export default function CopilotChat({ input, onInputChange }: CopilotChatProps) 
             key={id}
             className={`w-fit max-w-[90%] rounded-lg px-3.5 py-2.5 text-sm leading-relaxed ${BUBBLES[role]}`}
           >
-            {role === "copilot" ? (
-              <div className="markdown">
-                <Markdown
-                  remarkPlugins={[remarkGfm]}
-                  disallowedElements={BLOCKED_ELEMENTS}
-                  unwrapDisallowed
-                >
-                  {content}
-                </Markdown>
-              </div>
-            ) : (
-              content
-            )}
+            {role === "copilot" ? <SafeMarkdown>{content}</SafeMarkdown> : content}
           </div>
         ))}
         {pending && (

@@ -7,13 +7,18 @@ import {
   type Resolution,
   type RunStats,
 } from "../api";
-import { formatDateTime, formatPercent, ordersCovered } from "../format";
+import { describeCauses, formatDateTime, formatPercent } from "../format";
 import CopilotChat from "./CopilotChat";
+import MatchList from "./MatchList";
 import Notice from "./Notice";
 import ReviewQueue from "./ReviewQueue";
 import StatCard from "./StatCard";
 
 const PAGE_SIZE = 50;
+const VIEWS = [
+  { view: "open", label: "To check" },
+  { view: "matched", label: "Matched" },
+] as const;
 
 function StatsPanel({ stats, queue }: { stats: RunStats; queue: Queue }) {
   const perSecond = stats.processing_time_ms
@@ -30,19 +35,19 @@ function StatsPanel({ stats, queue }: { stats: RunStats; queue: Queue }) {
       <StatCard
         label="Needs review"
         value={queue.review_items}
-        sub={ordersCovered(stats.review_count)}
+        sub={describeCauses(queue.causes.needs_review)}
         tone="text-warn"
       />
       <StatCard
         label="Exceptions"
         value={queue.exception_items}
-        sub={ordersCovered(stats.exception_count)}
+        sub={describeCauses(queue.causes.exception)}
         tone="text-danger"
       />
       <StatCard
-        label="Throughput"
-        value={`${perSecond}/s`}
-        sub={`${stats.processing_time_ms} ms for ${stats.total_events} orders`}
+        label="Matching time"
+        value={`${Math.round(stats.processing_time_ms)} ms`}
+        sub={`${stats.total_events} orders, ${perSecond} per second`}
       />
     </div>
   );
@@ -56,6 +61,7 @@ export default function Dashboard({ onUpload }: { onUpload: () => void }) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshes, setRefreshes] = useState(0);
   const [question, setQuestion] = useState("");
+  const [view, setView] = useState<(typeof VIEWS)[number]["view"]>("open");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -160,23 +166,50 @@ export default function Dashboard({ onUpload }: { onUpload: () => void }) {
           </div>
         )}
         {stats && queue && <StatsPanel stats={stats} queue={queue} />}
-        {queue && (
+        {stats && queue && (
           <section>
-            <h2 className="text-lg font-bold">Exceptions and reviews</h2>
-            <p className="mb-3 text-sm text-muted">
-              One card per problem. An order that matched can still appear here, for example for a
-              duplicate row.
-            </p>
-            <ReviewQueue
-              key={queue.run_id}
-              items={queue.exceptions}
-              precedents={queue.precedents}
-              total={queue.total}
-              loadingMore={loadingMore}
-              onLoadMore={() => void loadMore()}
-              onResolved={markResolved}
-              onAsk={setQuestion}
-            />
+            <div className="mb-3 flex gap-2" role="group" aria-label="Which items to show">
+              {VIEWS.map(({ view: target, label }) => (
+                <button
+                  key={target}
+                  type="button"
+                  aria-pressed={view === target}
+                  className="btn-secondary text-sm aria-pressed:border-accent aria-pressed:bg-accent/20"
+                  onClick={() => setView(target)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {view === "open" ? (
+              <>
+                <h2 className="text-lg font-bold">Exceptions and reviews</h2>
+                <p className="mb-3 text-sm text-muted">
+                  {stats.total_events - stats.auto_matched_count} of {stats.total_events} orders did
+                  not match. Extra rows are listed too: a duplicate entry is its own item even when
+                  its order matched.
+                </p>
+                <ReviewQueue
+                  key={queue.run_id}
+                  items={queue.exceptions}
+                  precedents={queue.precedents}
+                  total={queue.total}
+                  loadingMore={loadingMore}
+                  onLoadMore={() => void loadMore()}
+                  onResolved={markResolved}
+                  onAsk={setQuestion}
+                />
+              </>
+            ) : (
+              <>
+                <h2 className="mb-3 text-lg font-bold">Matched orders</h2>
+                <MatchList
+                  key={queue.run_id}
+                  runId={queue.run_id}
+                  orders={stats.auto_matched_count}
+                />
+              </>
+            )}
           </section>
         )}
       </div>

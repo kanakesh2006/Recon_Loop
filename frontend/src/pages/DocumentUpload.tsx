@@ -10,7 +10,7 @@ import {
 import FileUpload from "../components/FileUpload";
 import Notice from "../components/Notice";
 import StatCard from "../components/StatCard";
-import { formatPercent, formatRupees, humanize, ordersCovered } from "../format";
+import { describeCauses, formatPercent, formatRupees, humanize } from "../format";
 
 function Results({
   result,
@@ -51,16 +51,20 @@ function Results({
         <StatCard
           label="Needs review"
           value={result.review_items}
-          sub={ordersCovered(result.review_count)}
+          sub={describeCauses(result.causes.needs_review)}
           tone="text-warn"
         />
         <StatCard
           label="Exceptions"
           value={result.exception_items}
-          sub={ordersCovered(result.exception_count)}
+          sub={describeCauses(result.causes.exception)}
           tone="text-danger"
         />
-        <StatCard label="In exceptions" value={formatRupees(result.exposure_paise)} />
+        <StatCard
+          label="Value of exceptions"
+          value={formatRupees(result.exposure_paise)}
+          sub="Money that does not add up"
+        />
       </div>
       <div className="flex flex-wrap gap-3">
         <button type="button" className="btn-primary" onClick={onDone}>

@@ -1,7 +1,9 @@
 import { useState } from "react";
 import type { Precedent, QueueItem, Resolution } from "../api";
-import { formatDateTime, formatPercent, formatRupees, humanize } from "../format";
+import { describeTxn, formatDateTime, formatRupees, humanize } from "../format";
 import ResolveForm from "./ResolveForm";
+import SafeMarkdown from "./SafeMarkdown";
+import TxnList from "./TxnList";
 
 interface QueueCardProps {
   item: QueueItem;
@@ -35,15 +37,19 @@ export default function QueueCard({ item, precedent, onResolved, onAsk }: QueueC
         )}
       </div>
 
-      <p className="mt-2 font-mono text-xs break-all text-muted">{item.txn_ids.join(", ")}</p>
-      <p className="mt-3 text-sm leading-relaxed">
-        {item.explanation || details.reason || "No explanation was recorded."}
-      </p>
+      <div className="mt-2">
+        <TxnList ids={item.txn_ids} />
+      </div>
+      <div className="mt-3 text-sm leading-relaxed">
+        <SafeMarkdown>
+          {item.explanation || details.reason || "No explanation was recorded."}
+        </SafeMarkdown>
+      </div>
       <p className="mt-2 text-xs text-muted">
         {EXPLAINED_BY[details.explanation_source ?? "unknown"]}
         {details.explanation_source === "llm" &&
           item.explanation_confidence !== null &&
-          ` · confidence ${formatPercent(item.explanation_confidence)}`}
+          ` · the model rates its own confidence ${Math.round(item.explanation_confidence * 100)}%`}
       </p>
 
       {resolution && (
@@ -82,7 +88,9 @@ export default function QueueCard({ item, precedent, onResolved, onAsk }: QueueC
           <button
             type="button"
             className="btn-secondary"
-            onClick={() => onAsk(`Why is ${item.txn_ids[0]} in the queue, and what should I do?`)}
+            onClick={() =>
+              onAsk(`Why is ${describeTxn(item.txn_ids[0]).id} in the queue, and what should I do?`)
+            }
           >
             Ask copilot
           </button>
