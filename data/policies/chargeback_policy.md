@@ -10,7 +10,9 @@ A chargeback (dispute) reverses a previously settled payment.
 
 ## Why chargeback orders land in the exception queue
 
-The original ledger order (a completed payment) has a settlement record of type `chargeback` rather than a normal settlement, so the ledger↔settlement exact match correctly refuses to pair them. The chargeback settlement and the bank debit DO pair with each other (matched by UTR and amount). The ledger order itself remains unresolved and is flagged as an exception — this is **intentional and correct behavior**: a chargeback is a genuine break in the books that a human must confirm.
+The ledger still shows a completed payment, but the only settlement for it is a reversal. ReconLoop joins the order, the chargeback settlement and the bank debit into one exception, and does not settle it: a chargeback is a genuine break in the books that a person must confirm. This is **intentional**.
+
+If the original payment was settled in the same files, the order matches that settlement and the chargeback appears as a separate exception.
 
 ## Suggested resolution
 
