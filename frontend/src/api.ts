@@ -2,7 +2,7 @@ const API_BASE: string = import.meta.env.VITE_API_BASE ?? "http://localhost:8000
 
 export const SOURCES = ["ledger", "settlement", "bank"] as const;
 export type Source = (typeof SOURCES)[number];
-export type DataSource = "supabase" | "memory";
+type DataSource = "supabase" | "memory";
 
 export interface RunStats {
   run_id: string;

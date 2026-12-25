@@ -42,44 +42,26 @@ _ACTIVE = ActiveBatch()
 _VECTOR_STORE = None
 
 
-def _build_batch(
-    transactions: list[CanonicalTransaction], result: MatchingResult | None = None
-) -> ActiveBatch:
+def set_active_result(result: MatchingResult) -> None:
+    """Publish a finished reconciliation for every tool to answer from."""
+    global _ACTIVE
     by_reference: dict[str, list[CanonicalTransaction]] = defaultdict(list)
-    for txn in transactions:
+    for txn in result.transactions:
         by_reference[txn.reference].append(txn)
     records: dict[str, list[MatchRecord]] = defaultdict(list)
-    for record in result.records if result else []:
+    for record in result.records:
         for txn_id in record.txn_ids:
             records[txn_id].append(record)
-    return ActiveBatch(
-        {txn.txn_id: txn for txn in transactions},
+    _ACTIVE = ActiveBatch(
+        {txn.txn_id: txn for txn in result.transactions},
         dict(by_reference),
         dict(records),
         result,
     )
 
 
-def set_transaction_index(transactions: list[CanonicalTransaction]) -> int:
-    """Publish transactions without match results; returns how many were indexed."""
-    global _ACTIVE
-    _ACTIVE = _build_batch(transactions)
-    return len(_ACTIVE.by_id)
-
-
-def set_active_result(result: MatchingResult) -> None:
-    """Publish a finished reconciliation for every tool to answer from."""
-    global _ACTIVE
-    _ACTIVE = _build_batch(result.transactions, result)
-
-
 def has_active_batch() -> bool:
     return bool(_ACTIVE.by_id)
-
-
-def set_vector_store(store) -> None:
-    global _VECTOR_STORE
-    _VECTOR_STORE = store
 
 
 def get_vector_store():

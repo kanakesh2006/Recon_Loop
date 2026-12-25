@@ -5,8 +5,9 @@ import pytest
 from fakes import FakeSupabase
 from fastapi.testclient import TestClient
 
+from backend.agents import tools
 from backend.agents.explainer import ExceptionExplainer
-from backend.agents.tools import get_match_result, set_transaction_index
+from backend.agents.tools import get_match_result
 from backend.api import dependencies, jobs
 from backend.api.main import app
 from backend.api.routes import processing
@@ -254,7 +255,7 @@ def test_uploaded_batch_becomes_what_the_agents_see(client, monkeypatch):
             or ("Because.", 0.9)
         ),
     )
-    set_transaction_index([])
+    monkeypatch.setattr(tools, "_ACTIVE", tools.ActiveBatch())
     _finish(client, client.post("/api/process/start", files=SAMPLE_FILES))
 
     assert seen and all("root cause: " in text for text in seen)

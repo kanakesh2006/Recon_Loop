@@ -10,9 +10,23 @@ from backend.agents.tools import (
     get_fee_schedule,
     get_transaction,
     search_policy_docs,
-    set_transaction_index,
+    set_active_result,
 )
-from backend.matching.pipeline import run_matching_pipeline
+from backend.matching.pipeline import MatchingResult, run_matching_pipeline
+
+
+@pytest.fixture(autouse=True)
+def _isolated_state(monkeypatch):
+    monkeypatch.setattr(tools, "_ACTIVE", tools.ActiveBatch())
+    monkeypatch.setattr(tools, "_VECTOR_STORE", None)
+
+
+def _publish(transactions):
+    set_active_result(MatchingResult(transactions=transactions))
+
+
+def _use_store(monkeypatch, search):
+    monkeypatch.setattr(tools, "_VECTOR_STORE", SimpleNamespace(search=search))
 
 
 def _sample_transactions():
@@ -23,7 +37,7 @@ def _sample_transactions():
 
 
 def test_get_transaction_by_txn_id():
-    set_transaction_index(_sample_transactions())
+    _publish(_sample_transactions())
 
     output = get_transaction.invoke({"txn_id": "led_order_1"})
 
@@ -34,7 +48,7 @@ def test_get_transaction_by_txn_id():
 
 
 def test_get_transaction_by_order_reference():
-    set_transaction_index(_sample_transactions())
+    _publish(_sample_transactions())
 
     output = get_transaction.invoke({"txn_id": "order_1"})
 
@@ -42,7 +56,7 @@ def test_get_transaction_by_order_reference():
 
 
 def test_get_transaction_not_found():
-    set_transaction_index(_sample_transactions())
+    _publish(_sample_transactions())
 
     output = get_transaction.invoke({"txn_id": "order_does_not_exist"})
 
@@ -52,7 +66,7 @@ def test_get_transaction_not_found():
 def test_get_transaction_duplicate_suffix_resolvable():
     led = ledger_txn(reference="order_dup", suffix="")
     led_dup = ledger_txn(reference="order_dup", suffix="#2")
-    set_transaction_index([led, led_dup])
+    _publish([led, led_dup])
 
     output = get_transaction.invoke({"txn_id": "led_order_dup#2"})
 
@@ -67,34 +81,24 @@ def test_get_fee_schedule_contents():
     assert "2,436.48" in output
 
 
-def test_search_policy_docs_formats_results():
-    tools.set_vector_store(
-        SimpleNamespace(
-            search=lambda query, top_k=4: [
-                {
-                    "text": "Fee is 2% plus Rs 3.",
-                    "source": "fee_schedule.md",
-                    "score": 0.91,
-                },
-            ]
-        )
-    )
-    try:
-        output = search_policy_docs.invoke({"query": "fee schedule"})
-    finally:
-        tools.set_vector_store(None)
+def test_search_policy_docs_formats_results(monkeypatch):
+    passage = {
+        "text": "Fee is 2% plus Rs 3.",
+        "source": "fee_schedule.md",
+        "score": 0.91,
+    }
+    _use_store(monkeypatch, lambda query, top_k: [passage])
+
+    output = search_policy_docs.invoke({"query": "fee schedule"})
 
     assert "fee_schedule.md" in output
     assert "0.91" in output
     assert "Fee is 2% plus Rs 3." in output
 
 
-def test_search_policy_docs_empty_results():
-    tools.set_vector_store(SimpleNamespace(search=lambda query, top_k=4: []))
-    try:
-        output = search_policy_docs.invoke({"query": "qqqq zzzz"})
-    finally:
-        tools.set_vector_store(None)
+def test_search_policy_docs_empty_results(monkeypatch):
+    _use_store(monkeypatch, lambda query, top_k: [])
+    output = search_policy_docs.invoke({"query": "qqqq zzzz"})
 
     assert "No policy documents found" in output
 
@@ -111,32 +115,26 @@ def test_keyword_search_ranks_the_right_policy_first(query, source):
     assert search_policy_files(query)[0]["source"] == source
 
 
-def test_policy_search_is_capped_per_question():
+def test_policy_search_is_capped_per_question(monkeypatch):
     found = ToolMessage("passage", name="search_policy_docs", tool_call_id="1")
     asked = HumanMessage("How long do we have?")
 
     def search(messages):
         return search_policy_docs.invoke({"query": "chargeback", "messages": messages})
 
-    tools.set_vector_store(SimpleNamespace(search=lambda query, top_k=4: []))
-    try:
-        assert "chargeback_policy.md" in search([asked, found])
-        assert "Search limit reached" in search([asked, found, found])
-        assert "chargeback_policy.md" in search([asked, found, found, asked])
-    finally:
-        tools.set_vector_store(None)
+    _use_store(monkeypatch, lambda query, top_k: [])
+    assert "chargeback_policy.md" in search([asked, found])
+    assert "Search limit reached" in search([asked, found, found])
+    assert "chargeback_policy.md" in search([asked, found, found, asked])
     assert "messages" not in search_policy_docs.tool_call_schema.model_fields
 
 
-def test_policy_search_falls_back_to_the_bundled_files():
-    def boom(query, top_k=4):
+def test_policy_search_falls_back_to_the_bundled_files(monkeypatch):
+    def boom(query, top_k):
         raise RuntimeError("offline")
 
-    tools.set_vector_store(SimpleNamespace(search=boom))
-    try:
-        output = search_policy_docs.invoke({"query": "how long do chargebacks take"})
-    finally:
-        tools.set_vector_store(None)
+    _use_store(monkeypatch, boom)
+    output = search_policy_docs.invoke({"query": "how long do chargebacks take"})
 
     assert output.startswith("[chargeback_policy.md | keyword match]")
 
@@ -191,6 +189,5 @@ def test_summary_and_filtered_list(tmp_path):
 
 
 def test_result_tools_say_so_when_nothing_is_loaded():
-    set_transaction_index([])
     for item in (tools.get_reconciliation_summary, tools.list_open_items):
         assert "No reconciliation results" in item.invoke({})
