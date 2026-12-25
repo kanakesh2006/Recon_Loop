@@ -12,3 +12,7 @@ export function humanize(value: string): string {
   const words = value.replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
+
+/** Ties a count of queue items back to orders: one order can have several items, or none. */
+export const ordersCovered = (count: number) =>
+  count === 1 ? "1 order not matched" : `${count} orders not matched`;

@@ -129,6 +129,8 @@ def _event_stats(result: MatchingResult, elapsed_ms: float) -> dict:
         "match_rate": round(statuses["auto_matched"] / total, 4) if total else 0.0,
         "total_records": len(result.records),
         "queue_records": len(result.queue),
+        "exception_items": len(result.exceptions),
+        "review_items": len(result.needs_review),
         "exposure_paise": sum(
             record.details.get("exposure_paise", 0) for record in result.exceptions
         ),

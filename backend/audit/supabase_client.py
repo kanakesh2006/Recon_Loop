@@ -12,7 +12,9 @@ import base64
 import json
 import logging
 import os
+import time
 
+import httpx
 from dotenv import load_dotenv
 from supabase import Client, create_client
 
@@ -21,11 +23,27 @@ from backend.matching.match_record import MatchRecord
 logger = logging.getLogger(__name__)
 
 _INSERT_CHUNK = 500
-_NOT_CONFIGURED = "Supabase not configured: set SUPABASE_URL and SUPABASE_KEY in .env"
+_WRITE_RETRY_DELAYS = (0.5, 1, 2, 4, 8)
+_NOT_CONFIGURED = "Supabase not configured: set SUPABASE_URL and SUPABASE_KEY in .env."
 _PUBLIC_KEY = (
     "SUPABASE_KEY is a public key, which cannot open the audit log. Use the secret key "
-    "from Supabase > Settings > API Keys"
+    "from Supabase > Settings > API Keys."
 )
+
+
+def execute(query, delays=_WRITE_RETRY_DELAYS, retry_on=(httpx.ConnectError,)):
+    """Run a query, waiting out short network outages such as a failed DNS lookup.
+
+    By default only failures to connect are retried: nothing reached the server, so even
+    an insert is safe to repeat.
+    """
+    for delay in delays:
+        try:
+            return query.execute()
+        except retry_on as exc:
+            logger.info("Supabase not reachable (%s); retrying in %ss", exc, delay)
+            time.sleep(delay)
+    return query.execute()
 
 
 def is_public_key(key: str) -> bool:
@@ -55,13 +73,13 @@ class AuditLogger:
             # Reads would come back empty instead of failing, which looks like lost data.
             self.problem = _PUBLIC_KEY
         if self.problem:
-            logger.warning("%s - audit log offline", self.problem)
+            logger.warning("%s The audit log is offline.", self.problem)
             return
         try:
             self.client = create_client(resolved_url, resolved_key)
         except Exception as exc:
-            self.problem = "Supabase rejected SUPABASE_URL or SUPABASE_KEY; check .env"
-            logger.warning("%s (%s) - audit log offline", self.problem, exc)
+            self.problem = "Supabase rejected SUPABASE_URL or SUPABASE_KEY; check .env."
+            logger.warning("%s The audit log is offline: %s", self.problem, exc)
 
     @property
     def is_connected(self) -> bool:
@@ -82,7 +100,7 @@ class AuditLogger:
             "processing_time_ms": float(stats.get("processing_time_ms", 0.0) or 0.0),
         }
         try:
-            response = self.client.table("recon_runs").insert(row).execute()
+            response = execute(self.client.table("recon_runs").insert(row))
             data = getattr(response, "data", None)
             return data[0].get("run_id") if isinstance(data, list) and data else None
         except Exception as exc:
@@ -100,7 +118,7 @@ class AuditLogger:
                 for record in records[start : start + _INSERT_CHUNK]
             ]
             try:
-                self.client.table("audit_log").insert(rows).execute()
+                execute(self.client.table("audit_log").insert(rows))
             except Exception as exc:
                 logger.warning(
                     "audit_log insert failed after %d of %d records: %s",
@@ -116,7 +134,7 @@ class AuditLogger:
         if not self.client:
             return False
         try:
-            self.client.table("resolution_log").insert(resolution).execute()
+            execute(self.client.table("resolution_log").insert(resolution))
             return True
         except Exception as exc:
             logger.warning("Failed to insert resolution_log row: %s", exc)

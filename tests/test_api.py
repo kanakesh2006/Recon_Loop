@@ -1,4 +1,5 @@
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 from backend.agents import tools
 from backend.agents.explainer import ExceptionExplainer
 from backend.agents.tools import get_match_result
-from backend.api import dependencies, jobs
+from backend.api import chat_limits, dependencies, jobs
 from backend.api.main import app
 from backend.api.routes import processing
 from backend.audit.repository import RunRepository
@@ -30,10 +31,12 @@ def client(database):
     audit = AuditLogger(url="", key="")
     audit.client = database
     repository, store = RunRepository(audit), jobs.JobStore()
+    chat_limits._recent.clear()
     app.dependency_overrides[dependencies.get_repository] = lambda: repository
     app.dependency_overrides[dependencies.get_jobs] = lambda: store
     with TestClient(app) as test_client:
         test_client.audit, test_client.jobs = audit, store
+        test_client.repository = repository
         yield test_client
     app.dependency_overrides.clear()
 
@@ -82,7 +85,9 @@ def test_dashboard_works_offline_and_says_so(client):
     client.audit.client = None
     job = _finish(client, client.post("/api/process/sample"))
     assert job["result"]["audit"]["persisted"] is False
-    assert client.get("/api/stats").json()["source"] == "memory"
+    stats = client.get("/api/stats").json()
+    assert (stats["source"], stats["saved"]) == ("memory", False)
+    assert "Supabase not configured" in stats["notice"]
     assert client.get("/api/exceptions").json()["source"] == "memory"
 
 
@@ -266,13 +271,67 @@ def test_uploaded_batch_becomes_what_the_agents_see(client, monkeypatch):
             or ("Because.", 0.9)
         ),
     )
-    monkeypatch.setattr(tools, "_ACTIVE", tools.ActiveBatch())
     _finish(client, client.post("/api/process/start", files=SAMPLE_FILES))
 
     assert seen and all("root cause: " in text for text in seen)
     item = client.get("/api/exceptions").json()["exceptions"][0]
     assert item["explanation"] == "Because."
     assert item["explanation_confidence"] == 0.9
+
+
+def _listed(text):
+    """Transaction ids in the order the copilot's open item list gives them."""
+    return re.findall(r"^\d+\. (\S+) ", text, flags=re.M)
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_cards_list_and_copilot_agree(client, restarted):
+    result = _finish(client, client.post("/api/process/sample"))["result"]
+    if restarted:
+        tools.restore_batch(None)
+        client.repository._run = None
+    dependencies.follow_dashboard(client.repository)
+
+    queue = client.get("/api/exceptions").json()
+    statuses = [item["status"] for item in queue["exceptions"]]
+    assert statuses.count("exception") == queue["exception_items"] == 2
+    assert statuses.count("needs_review") == queue["review_items"] == 5
+    assert (result["exception_items"], result["review_items"]) == (2, 5)
+    first_ids = [item["txn_ids"][0] for item in queue["exceptions"]]
+    assert _listed(tools.list_open_items.invoke({})) == first_ids
+    assert "7 (2 exceptions, 5 needs review)" in (
+        tools.get_reconciliation_summary.invoke({})
+    )
+
+
+def test_copilot_does_not_answer_from_sample_data_before_a_run(client):
+    dependencies.follow_dashboard(client.repository)
+    assert tools.list_open_items.invoke({}) == tools.NO_RUN
+
+
+@pytest.mark.parametrize("offline", [False, True])
+def test_a_failed_upload_leaves_the_copilot_on_the_previous_run(
+    client, monkeypatch, offline
+):
+    if offline:
+        client.audit.client = None
+    _finish(client, client.post("/api/process/sample"))
+    before = tools.active_run_id()
+    monkeypatch.setattr(
+        ExceptionExplainer, "explain_queue", lambda self, *a, **k: 1 / 0
+    )
+    failed = _finish(client, client.post("/api/process/sample"))
+    dependencies.follow_dashboard(client.repository)
+    assert failed["status"] == "failed"
+    assert tools.active_run_id() == before is not None
+
+
+def test_questions_are_rate_limited(client):
+    app.dependency_overrides[dependencies.get_copilot] = _fake_copilot
+    ask = lambda: client.post("/api/chat", json={"message": "hi"}).status_code
+    codes = [ask() for _ in range(chat_limits.QUESTIONS_PER_MINUTE + 2)]
+    assert codes == [200] * chat_limits.QUESTIONS_PER_MINUTE + [429, 429]
+    assert chat_limits._running == 0
 
 
 def test_errors_carry_cors_headers(client):

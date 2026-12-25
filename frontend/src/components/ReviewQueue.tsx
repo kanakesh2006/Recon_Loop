@@ -87,7 +87,7 @@ export default function ReviewQueue({
         </label>
       </div>
       <p className="text-xs text-muted" aria-live="polite">
-        Showing {visible.length} of {total} open records
+        Showing {visible.length} of {total} items
       </p>
 
       {visible.map((item) => (
@@ -100,7 +100,7 @@ export default function ReviewQueue({
         />
       ))}
       {visible.length === 0 && (
-        <p className="card text-sm text-muted">No loaded records match these filters.</p>
+        <p className="card text-sm text-muted">No loaded items match these filters.</p>
       )}
       {items.length < total && (
         <button

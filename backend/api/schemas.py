@@ -30,6 +30,8 @@ class StatsResponse(BaseModel):
     match_rate: float
     processing_time_ms: float
     source: DataSource
+    saved: bool
+    notice: str = ""
 
 
 class Resolution(BaseModel):
@@ -66,6 +68,8 @@ class QueueResponse(BaseModel):
     exceptions: list[QueueItem]
     precedents: dict[str, Precedent]
     total: int
+    exception_items: int
+    review_items: int
     run_id: str
     source: DataSource
 
@@ -128,6 +132,7 @@ class AuditOutcome(BaseModel):
     run_id: str
     persisted: bool
     records_written: int
+    problem: str = ""
 
 
 class JobResult(BaseModel):
@@ -138,6 +143,8 @@ class JobResult(BaseModel):
     match_rate: float
     total_records: int
     queue_records: int
+    exception_items: int
+    review_items: int
     exposure_paise: int
     processing_time_ms: float
     explained_by_llm: int

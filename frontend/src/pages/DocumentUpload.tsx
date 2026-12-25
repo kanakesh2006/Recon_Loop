@@ -10,7 +10,7 @@ import {
 import FileUpload from "../components/FileUpload";
 import Notice from "../components/Notice";
 import StatCard from "../components/StatCard";
-import { formatPercent, formatRupees, humanize } from "../format";
+import { formatPercent, formatRupees, humanize, ordersCovered } from "../format";
 
 function Results({
   result,
@@ -28,8 +28,7 @@ function Results({
       <h1 className="text-2xl font-bold">Reconciliation complete</h1>
       {!result.audit.persisted && (
         <Notice tone="warning" title="This run was not saved to the audit log">
-          The audit database is not available, so the results are held in memory until the server
-          restarts.
+          {result.audit.problem} The results are kept until the server restarts.
         </Notice>
       )}
       {skipped.length > 0 && (
@@ -49,8 +48,18 @@ function Results({
           value={formatPercent(result.match_rate)}
           sub={`${result.auto_matched_count} of ${result.total_events} orders`}
         />
-        <StatCard label="Needs review" value={result.review_count} tone="text-warn" />
-        <StatCard label="Exceptions" value={result.exception_count} tone="text-danger" />
+        <StatCard
+          label="Needs review"
+          value={result.review_items}
+          sub={ordersCovered(result.review_count)}
+          tone="text-warn"
+        />
+        <StatCard
+          label="Exceptions"
+          value={result.exception_items}
+          sub={ordersCovered(result.exception_count)}
+          tone="text-danger"
+        />
         <StatCard label="In exceptions" value={formatRupees(result.exposure_paise)} />
       </div>
       <div className="flex flex-wrap gap-3">

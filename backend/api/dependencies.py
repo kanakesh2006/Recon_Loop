@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import logging
 import threading
+from typing import Annotated
 
+from fastapi import Depends
+
+from backend.agents import tools
 from backend.agents.copilot import CopilotSession
-from backend.agents.tools import (
-    has_active_batch,
-    set_active_result,
-    set_decision_source,
-)
-from backend.api.jobs import SAMPLES_DIR, JobStore, run_files
-from backend.audit.repository import RunRepository
+from backend.api.jobs import JobStore
+from backend.audit.repository import NotFound, RunRepository, StoreUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -27,22 +26,34 @@ def get_repository() -> RunRepository:
     with _lock:
         if _repository is None:
             _repository = RunRepository()
-            set_decision_source(_repository.past_decisions)
+            tools.set_decision_source(_repository.past_decisions)
         return _repository
 
 
-def get_copilot() -> CopilotSession:
-    """The copilot, grounded in the sample batch until something is uploaded."""
+def get_copilot(
+    repository: Annotated[RunRepository, Depends(get_repository)],
+) -> CopilotSession:
+    """The copilot, answering from the same run the dashboard shows."""
     global _copilot
+    follow_dashboard(repository)
     with _lock:
-        if not has_active_batch():
-            try:
-                set_active_result(run_files(SAMPLES_DIR))
-            except (OSError, ValueError) as exc:
-                logger.warning("Sample batch could not be loaded: %s", exc)
         if _copilot is None:
             _copilot = CopilotSession()
         return _copilot
+
+
+def follow_dashboard(repository: RunRepository) -> None:
+    """Load the dashboard's run into the copilot's tools if they hold another one."""
+    if tools.run_in_progress():
+        return
+    try:
+        run = repository.latest_run()
+        if run["run_id"] != tools.active_run_id():
+            tools.set_stored_run(run, repository.records(run["run_id"]))
+    except NotFound:
+        tools.restore_batch(None)
+    except StoreUnavailable as exc:
+        logger.warning("Copilot could not check for a newer run: %s", exc)
 
 
 def get_jobs() -> JobStore:

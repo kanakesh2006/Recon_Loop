@@ -7,7 +7,7 @@ import {
   type Resolution,
   type RunStats,
 } from "../api";
-import { formatDateTime, formatPercent } from "../format";
+import { formatDateTime, formatPercent, ordersCovered } from "../format";
 import CopilotChat from "./CopilotChat";
 import Notice from "./Notice";
 import ReviewQueue from "./ReviewQueue";
@@ -15,7 +15,7 @@ import StatCard from "./StatCard";
 
 const PAGE_SIZE = 50;
 
-function StatsPanel({ stats }: { stats: RunStats }) {
+function StatsPanel({ stats, queue }: { stats: RunStats; queue: Queue }) {
   const perSecond = stats.processing_time_ms
     ? Math.round(stats.total_events / (stats.processing_time_ms / 1000)).toLocaleString("en-IN")
     : "—";
@@ -29,14 +29,14 @@ function StatsPanel({ stats }: { stats: RunStats }) {
       />
       <StatCard
         label="Needs review"
-        value={stats.review_count}
-        sub="orders for a person to check"
+        value={queue.review_items}
+        sub={ordersCovered(stats.review_count)}
         tone="text-warn"
       />
       <StatCard
         label="Exceptions"
-        value={stats.exception_count}
-        sub="orders with a confirmed break"
+        value={queue.exception_items}
+        sub={ordersCovered(stats.exception_count)}
         tone="text-danger"
       />
       <StatCard
@@ -143,10 +143,13 @@ export default function Dashboard({ onUpload }: { onUpload: () => void }) {
             {error.message}
           </Notice>
         )}
-        {stats?.source === "memory" && (
-          <Notice tone="warning" title="This run is not in the audit log">
-            It is held in memory only because the audit database is not available, and it will be
-            lost when the server restarts.
+        {stats?.notice && (
+          <Notice
+            tone="warning"
+            title={stats.saved ? "Showing a local copy of this run" : "This run is not saved"}
+          >
+            {stats.notice}
+            {!stats.saved && " It will be lost when the server restarts."}
           </Notice>
         )}
         {!stats && !error && (
@@ -156,10 +159,14 @@ export default function Dashboard({ onUpload }: { onUpload: () => void }) {
             ))}
           </div>
         )}
-        {stats && <StatsPanel stats={stats} />}
+        {stats && queue && <StatsPanel stats={stats} queue={queue} />}
         {queue && (
           <section>
-            <h2 className="mb-3 text-lg font-bold">Exceptions and reviews</h2>
+            <h2 className="text-lg font-bold">Exceptions and reviews</h2>
+            <p className="mb-3 text-sm text-muted">
+              One card per problem. An order that matched can still appear here, for example for a
+              duplicate row.
+            </p>
             <ReviewQueue
               key={queue.run_id}
               items={queue.exceptions}

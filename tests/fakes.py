@@ -3,6 +3,14 @@
 from types import SimpleNamespace
 
 
+def _sort_key(row, column):
+    if "->" not in column:
+        return str(row.get(column, ""))
+    outer, inner = column.split("->")
+    value = row.get(outer)
+    return value.get(inner, -1) if isinstance(value, dict) else -1
+
+
 class FakeQuery:
     def __init__(self, database, table):
         self._db, self._table = database, table
@@ -28,7 +36,7 @@ class FakeQuery:
         self._rows = [r for r in self._rows if r.get(column) in values]
         return self
 
-    def order(self, column, desc=False):
+    def order(self, column, desc=False, nullsfirst=None):
         self._order.append((column, desc))  # as in PostgREST: first call is primary
         return self
 
@@ -45,7 +53,7 @@ class FakeQuery:
             raise ConnectionError("getaddrinfo failed for secret-host.supabase.co")
         if self._insert is None:
             for column, desc in reversed(self._order):
-                self._rows.sort(key=lambda r: str(r.get(column, "")), reverse=desc)
+                self._rows.sort(key=lambda r: _sort_key(r, column), reverse=desc)
             return SimpleNamespace(
                 data=self._rows[self._window or slice(None)],
                 count=len(self._rows) if self._count else None,

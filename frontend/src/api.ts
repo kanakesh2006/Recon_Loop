@@ -17,6 +17,9 @@ export interface RunStats {
   match_rate: number;
   processing_time_ms: number;
   source: DataSource;
+  /** Whether the run is stored in the audit log; `notice` says why not, or what is degraded. */
+  saved: boolean;
+  notice: string;
 }
 
 export type ResolutionAction = "approved" | "corrected" | "written_off" | "escalated";
@@ -61,6 +64,9 @@ export interface Queue {
   exceptions: QueueItem[];
   precedents: Record<string, Precedent | undefined>;
   total: number;
+  /** Counts for the whole run, not just the loaded page. */
+  exception_items: number;
+  review_items: number;
   run_id: string;
   source: DataSource;
 }
@@ -83,6 +89,8 @@ export interface JobResult {
   match_rate: number;
   total_records: number;
   queue_records: number;
+  exception_items: number;
+  review_items: number;
   exposure_paise: number;
   processing_time_ms: number;
   explained_by_llm: number;
@@ -93,7 +101,7 @@ export interface JobResult {
     rows_skipped: number;
     issues: { line: number; reason: string }[];
   }[];
-  audit: { run_id: string; persisted: boolean; records_written: number };
+  audit: { run_id: string; persisted: boolean; records_written: number; problem: string };
 }
 
 export interface Job {

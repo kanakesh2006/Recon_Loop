@@ -16,13 +16,19 @@ from datetime import datetime, timezone
 from typing import Literal
 from uuid import uuid4
 
-from backend.audit.supabase_client import AuditLogger
+import httpx
+
+from backend.audit.supabase_client import AuditLogger, execute
+from backend.matching.match_record import MatchRecord
 from backend.matching.pipeline import MatchingResult
 
 logger = logging.getLogger(__name__)
 
 OPEN_STATUSES = ("exception", "needs_review")
 _MAX_PAST_DECISIONS = 200
+_READ_RETRY_DELAYS = (0.5, 1, 2)
+_PAGE = 1000  # the most rows Supabase returns at once
+_UNREACHABLE = "The audit database could not be reached."
 ResolutionAction = Literal["approved", "corrected", "written_off", "escalated"]
 
 
@@ -66,6 +72,7 @@ class RunRepository:
             "run_id": local_id,
             "persisted": persisted,
             "records_written": written,
+            "problem": "" if persisted else self.audit.problem or _UNREACHABLE,
         }
 
     def resolve(
@@ -97,8 +104,24 @@ class RunRepository:
     # ------------------------------------------------------------------- reads
 
     def latest_run(self) -> dict:
+        """The latest run, whether it is safely stored, and why not if it is not."""
         run, source = self._latest()
-        return {**run, "source": source}
+        saved = source == "supabase" or self._run_is_audited
+        notice = "" if source == "supabase" else self.audit.problem or _UNREACHABLE
+        return {**run, "source": source, "saved": saved, "notice": notice}
+
+    def records(self, run_id: str) -> list[MatchRecord]:
+        """Every match record of a stored run, open items in queue order."""
+        rows: list[dict] = []
+        while True:
+            page = self._query(
+                lambda c: _in_queue_order(
+                    c.table("audit_log").select("*").eq("run_id", run_id)
+                ).range(len(rows), len(rows) + _PAGE - 1)
+            ).data
+            rows += page or []
+            if len(page or []) < _PAGE:
+                return [_to_record(row) for row in rows]
 
     def queue(self, limit: int, offset: int = 0) -> dict:
         """Open items of the latest run, exceptions first, with their resolutions."""
@@ -107,8 +130,10 @@ class RunRepository:
             local_rows, resolutions = self._rows, dict(self._resolutions)
         if source == "memory":
             rows, total = local_rows[offset : offset + limit], len(local_rows)
+            exceptions = sum(row["status"] == "exception" for row in local_rows)
         else:
             rows, total = self._remote_queue(run["run_id"], limit, offset)
+            exceptions = self._count_exceptions(run["run_id"])
             resolutions |= self._remote_resolutions([row["match_id"] for row in rows])
         items = [_present(row, resolutions) for row in rows]
         causes = {item["details"].get("root_cause") for item in items} - {None, ""}
@@ -116,6 +141,8 @@ class RunRepository:
             "exceptions": items,
             "precedents": _summarize(self.past_decisions(causes)),
             "total": total,
+            "exception_items": exceptions,
+            "review_items": total - exceptions,
             "run_id": run["run_id"],
             "source": source,
         }
@@ -167,10 +194,10 @@ class RunRepository:
     def _query(self, build):
         client = self._client()
         try:
-            return build(client).execute()
+            return execute(build(client), _READ_RETRY_DELAYS, (httpx.TransportError,))
         except Exception as exc:
             logger.warning("Supabase query failed: %s", exc)
-            raise StoreUnavailable("The audit database could not be reached.") from exc
+            raise StoreUnavailable(_UNREACHABLE) from exc
 
     def _remote_latest(self) -> dict | None:
         response = self._query(
@@ -185,16 +212,25 @@ class RunRepository:
         self, run_id: str, limit: int, offset: int
     ) -> tuple[list[dict], int]:
         response = self._query(
-            lambda c: c.table("audit_log")
-            .select("*", count="exact")
-            .eq("run_id", run_id)
-            .in_("status", list(OPEN_STATUSES))
-            .order("status")  # "exception" sorts before "needs_review"
-            .order("match_id")
-            .range(offset, offset + limit - 1)
+            lambda c: _in_queue_order(
+                c.table("audit_log")
+                .select("*", count="exact")
+                .eq("run_id", run_id)
+                .in_("status", list(OPEN_STATUSES))
+            ).range(offset, offset + limit - 1)
         )
         rows = response.data or []
         return rows, response.count if response.count is not None else len(rows)
+
+    def _count_exceptions(self, run_id: str) -> int:
+        response = self._query(
+            lambda c: c.table("audit_log")
+            .select("match_id", count="exact")
+            .eq("run_id", run_id)
+            .eq("status", "exception")
+            .limit(1)
+        )
+        return response.count or 0
 
     def _remote_resolutions(self, match_ids: list[str]) -> dict[str, dict]:
         if not match_ids:
@@ -228,6 +264,27 @@ class RunRepository:
         if not response.data:
             raise NotFound("No open item with that match_id.")
         return response.data[0], "supabase"
+
+
+def _in_queue_order(query):
+    """The order of MatchingResult.queue: exceptions first, then the largest amounts."""
+    return (
+        query.order("status")  # "exception" sorts before "needs_review"
+        .order("details->exposure_paise", desc=True, nullsfirst=False)
+        .order("txn_ids")
+        .order("match_id")
+    )
+
+
+def _to_record(row: dict) -> MatchRecord:
+    return MatchRecord(
+        **{k: row[k] for k in ("match_id", "txn_ids", "match_stage", "status")},
+        confidence_score=row["confidence_score"],
+        rule_or_model=row["rule_or_model"],
+        timestamp=row["matched_at"],
+        explanation=row.get("explanation") or "",
+        details=_details(row),
+    )
 
 
 def _details(row: dict) -> dict:

@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from backend.agents.explainer import ExceptionExplainer
-from backend.agents.tools import set_active_result
+from backend.agents.tools import active_batch, restore_batch, set_active_result
 from backend.audit.repository import RunRepository
 from backend.ingestion.common import IngestionError
 from backend.matching.pipeline import MatchingResult, run_matching_pipeline
@@ -97,7 +97,12 @@ def process_job(
     """
     try:
         with _PIPELINE_LOCK:
-            _reconcile(job, directory, repository)
+            previous = active_batch()
+            try:
+                _reconcile(job, directory, repository)
+            except Exception:
+                restore_batch(previous)
+                raise
     except IngestionError as exc:
         _fail(job, str(exc))
     except Exception:
@@ -136,6 +141,7 @@ def _reconcile(job: Job, directory: Path, repository: RunRepository) -> None:
 
     job.progress, job.message = 90, "Writing the audit trail..."
     audit = repository.save(result)
+    set_active_result(result, audit["run_id"])
 
     job.result = {
         **result.stats,

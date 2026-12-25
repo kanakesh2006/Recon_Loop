@@ -9,11 +9,13 @@ export const jobResult: JobResult = {
   match_rate: 0.5,
   total_records: 2,
   queue_records: 1,
+  exception_items: 1,
+  review_items: 0,
   exposure_paise: 137300,
   processing_time_ms: 4,
   explained_by_llm: 0,
   ingestion: [],
-  audit: { run_id: "run-1", persisted: true, records_written: 2 },
+  audit: { run_id: "run-1", persisted: true, records_written: 2, problem: "" },
 };
 
 export const job = (overrides: Partial<Job> = {}): Job => ({

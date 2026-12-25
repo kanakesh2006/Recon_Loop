@@ -1,6 +1,8 @@
+import httpx
 import pytest
 from fakes import FakeSupabase
 
+from backend.audit import supabase_client
 from backend.audit.repository import NotFound, RunRepository, StoreUnavailable
 from backend.audit.supabase_client import AuditLogger
 from backend.matching.match_record import build_match_record
@@ -33,7 +35,8 @@ def _result():
 
 def _repository(client):
     audit = AuditLogger(url="", key="")
-    audit.client = client
+    if client:
+        audit.client, audit.problem = client, ""
     return RunRepository(audit)
 
 
@@ -193,3 +196,76 @@ def test_large_batches_are_written_in_chunks():
     audit.client = client
     assert audit.write_batch([_record(f"led_{i}") for i in range(1201)], "r") == 1201
     assert client.calls.count(("audit_log", "insert")) == 3
+
+
+class Flaky:
+    """A query that cannot connect until the given attempt."""
+
+    def __init__(self, succeeds_on, error=httpx.ConnectError):
+        self.calls, self.succeeds_on, self.error = 0, succeeds_on, error
+
+    def execute(self):
+        self.calls += 1
+        if self.calls < self.succeeds_on:
+            raise self.error("getaddrinfo failed")
+        return "ok"
+
+
+def test_a_failed_lookup_is_retried(monkeypatch):
+    monkeypatch.setattr(supabase_client.time, "sleep", lambda seconds: None)
+    assert supabase_client.execute(Flaky(4)) == "ok"
+    with pytest.raises(httpx.ConnectError):
+        supabase_client.execute(Flaky(99))
+
+
+def test_a_write_that_may_have_arrived_is_not_repeated():
+    query = Flaky(2, httpx.ReadTimeout)
+    with pytest.raises(httpx.ReadTimeout):
+        supabase_client.execute(query)
+    assert query.calls == 1
+
+
+def test_a_saved_run_is_not_called_unsaved_when_the_database_drops_out():
+    client = FakeSupabase()
+    repository = _repository(client)
+    repository.save(_result())
+    assert repository.latest_run()["saved"] is True
+    assert repository.latest_run()["notice"] == ""
+
+    client.broken.add("recon_runs")
+    run = repository.latest_run()
+    assert (run["source"], run["saved"]) == ("memory", True)
+    assert "could not be reached" in run["notice"]
+
+
+def test_an_unsaved_run_says_why():
+    repository = _repository(None)
+    problem = repository.save(_result())["problem"]
+    run = repository.latest_run()
+    assert run["saved"] is False
+    assert "not configured" in run["notice"] == problem
+
+
+@pytest.mark.parametrize("client", [FakeSupabase(), None], ids=["supabase", "offline"])
+def test_counts_and_order_cover_the_whole_run(client):
+    repository = _repository(client)
+    small, large = (
+        _record(f"led_{paise}", exposure_paise=paise) for paise in (900, 10000)
+    )
+    review = _record("led_r", "needs_review", exposure_paise=99999)
+    repository.save(
+        MatchingResult(exceptions=[large, small], needs_review=[review], stats=STATS)
+    )
+
+    page = repository.queue(limit=2)
+
+    assert [i["txn_ids"] for i in page["exceptions"]] == [["led_10000"], ["led_900"]]
+    assert (page["exception_items"], page["review_items"], page["total"]) == (2, 1, 3)
+
+
+def test_a_stored_run_can_be_read_back(monkeypatch):
+    monkeypatch.setattr("backend.audit.repository._PAGE", 2)
+    repository = _repository(FakeSupabase())
+    saved = repository.save(_result())
+    records = repository.records(saved["run_id"])
+    assert sorted(r.txn_ids[0] for r in records) == ["led_a", "led_b", "led_c"]

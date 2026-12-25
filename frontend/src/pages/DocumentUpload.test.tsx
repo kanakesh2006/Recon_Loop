@@ -32,10 +32,11 @@ it("shows which rows were skipped and why", async () => {
 });
 
 it("says when the run was not saved to the audit log", async () => {
-  const audit = { run_id: "local-1", persisted: false, records_written: 0 };
+  const audit = { run_id: "local-1", persisted: false, records_written: 0, problem: "No key." };
   await runSample(job({ status: "completed", result: { ...jobResult, audit } }));
 
   expect(await screen.findByText("This run was not saved to the audit log")).toBeTruthy();
+  expect(screen.getByText(/^No key\. The results are kept/)).toBeTruthy();
 });
 
 it("reports a failed job as a failure and returns to the form", async () => {

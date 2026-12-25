@@ -252,8 +252,8 @@ class Diagnoser:
         if record.rule_or_model == "pending_order":
             return Diagnosis(
                 "pending_settlement",
-                f"order of {rupees(amount)} from {order.date} is still pending and has "
-                "not been settled yet",
+                f"the ledger still marks this order of {rupees(amount)} from "
+                f"{order.date} as pending, and no settlement for it has arrived",
                 amount,
             )
         if record.rule_or_model == "possible_duplicate":
