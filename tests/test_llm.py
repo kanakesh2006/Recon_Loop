@@ -1,6 +1,10 @@
 """Retry policy: bounded in time, and only for errors that can clear."""
 
 import pytest
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langgraph.prebuilt import create_react_agent
 
 from backend.agents import llm
 from backend.agents.llm import readable_citations
@@ -91,3 +95,45 @@ def test_empty_answer_is_a_failure(clock):
 )
 def test_model_citation_tokens_are_made_readable(raw, shown):
     assert readable_citations(raw) == shown
+
+
+class LimitedModel(BaseChatModel):
+    """Refuses with the given wait for its first `failures` calls."""
+
+    name_: str
+    wait: str
+    failures: int = 99
+
+    @property
+    def _llm_type(self):
+        return self.name_
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self.failures -= 1
+        if self.failures >= 0:
+            error = RuntimeError(
+                f"Rate limit reached. Please try again in {self.wait}."
+            )
+            error.status_code = 429
+            raise error
+        reply = AIMessage(content=f"answer from {self.name_}")
+        return ChatResult(generations=[ChatGeneration(message=reply)])
+
+
+def test_a_spent_daily_quota_does_not_stop_the_fallback_being_retried(monkeypatch):
+    slept = []
+    monkeypatch.setattr(llm.time, "sleep", slept.append)
+    monkeypatch.setattr(llm, "_ready_at", {})
+    primary, fallback = (
+        LimitedModel(name_=name, callbacks=[llm._WaitTracker(name)], **settings)
+        for name, settings in (
+            ("primary", {"wait": "14m24s"}),
+            ("fallback", {"wait": "3s", "failures": 1}),
+        )
+    )
+    agent = create_react_agent(primary.with_fallbacks([fallback]), [])
+
+    answer = llm.invoke_with_retry(agent, {"messages": [("user", "hi")]})
+
+    assert answer == "answer from fallback"
+    assert len(slept) == 1 and slept[0] <= 4

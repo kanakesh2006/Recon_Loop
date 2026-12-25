@@ -42,7 +42,7 @@ The core challenge in automated finance operations is **verification capacity**:
 | Link accuracy | **100%** (every auto-match joins the true settlement and bank rows) |
 | Honest exceptions | **2** chargeback events, flagged and explained |
 | Stress test | **2,650/2,650** events routed as expected across 25 other seeds, including breaks where all IDs agree but the money does not |
-| Throughput | about **6,500 events/sec**, on the 86-event batch and at 10,000 events (one laptop core) |
+| Throughput | **3,600 to 6,900 events/sec** across runs, on the 86-event batch and at 10,000 events (one laptop core) |
 | Edge cases handled | Bundled payouts, partial refunds, rounding drift (₹0.01 to ₹2), duplicate IDs, 3-5 day settlement delays, reference typos, pending orders, chargebacks |
 
 Ground truth is fixed before the pipeline runs. The data is synthetic, so these numbers show the engine handles the listed failure modes, not how often each occurs in production. See [`eval_report.md`](eval_report.md) for full metrics and methodology.
@@ -113,7 +113,7 @@ Open **http://localhost:5173** (API docs at **http://localhost:8000/docs**). To 
 ### Verification & Tests
 
 ```bash
-.venv\Scripts\python -m pytest                       # 378 tests, no network or keys needed
+.venv\Scripts\python -m pytest                       # 379 tests, no network or keys needed
 .venv\Scripts\python data\validate_ground_truth.py   # ground-truth sanity check
 cd frontend && npm run lint && npm test && npm run build
 ```
@@ -145,7 +145,7 @@ cd frontend && npm run lint && npm test && npm run build
 
 - **One shared token, no user accounts.** Reviewer names are self-declared, and everyone with access sees the same latest batch.
 - Jobs and the offline copy of the latest run live in one server process, so run a single worker.
-- Groq's free tier allows 8,000 tokens a minute. A few copilot questions in a row can hit it; the app says so and recovers.
+- Groq's free tier allows 8,000 tokens a minute, and may cap each model per day (100 requests on the account used here; a question takes two or three). The app switches to the smaller model, waits briefly, or uses rule-based explanations, and labels which it used.
 
 ## Repository Layout
 

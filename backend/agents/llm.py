@@ -14,6 +14,7 @@ import threading
 import time
 
 from dotenv import load_dotenv
+from langchain_core.callbacks import BaseCallbackHandler
 
 from backend.config import env_bool
 
@@ -59,6 +60,21 @@ class RateLimiter:
 SHARED_LIMITER = RateLimiter()
 
 
+# When each model may be called again. If every model fails, LangChain raises only the
+# first error, so a spent daily quota on the primary would hide that the fallback is a
+# few seconds away.
+_ready_at: dict[str, float] = {}
+
+
+class _WaitTracker(BaseCallbackHandler):
+    def __init__(self, model: str):
+        self.model = model
+
+    def on_llm_error(self, error: BaseException, **kwargs) -> None:
+        wait = _retry_delay(error, 1) if _is_retryable(error) else float("inf")
+        _ready_at[self.model] = time.monotonic() + wait
+
+
 def groq_api_key() -> str:
     load_dotenv()
     return (os.getenv("GROQ_API_KEY") or "").strip()
@@ -78,6 +94,7 @@ def build_llm():
                 temperature=0,
                 max_retries=0,
                 timeout=REQUEST_TIMEOUT_SECONDS,
+                callbacks=[_WaitTracker(model)],
             )
             for model in (PRIMARY_LLM_MODEL, FALLBACK_LLM_MODEL)
         )
@@ -97,7 +114,7 @@ def readable_citations(text: str) -> str:
     return _CITATION_TOKEN.sub(replace, text)
 
 
-def _is_retryable(exc: Exception) -> bool:
+def _is_retryable(exc: BaseException) -> bool:
     if type(exc).__name__ == "GraphRecursionError":
         return False
     if "tool_use_failed" in str(exc):  # a malformed tool call is worth another try
@@ -105,7 +122,15 @@ def _is_retryable(exc: Exception) -> bool:
     return getattr(exc, "status_code", None) not in _PERMANENT_STATUS
 
 
-def _retry_delay(exc: Exception, attempt: int) -> float:
+def _next_try(exc: Exception, attempt: int) -> float:
+    """Seconds until the first model is free again."""
+    delay = _retry_delay(exc, attempt)
+    if getattr(exc, "status_code", None) == 429 and _ready_at:
+        delay = min(delay, max(0.0, min(_ready_at.values()) - time.monotonic()))
+    return delay
+
+
+def _retry_delay(exc: BaseException, attempt: int) -> float:
     """Honor the wait Groq asks for, else back off exponentially."""
     match = _RETRY_AFTER.search(str(exc))
     if match and any(match.groups()):
@@ -142,7 +167,7 @@ def invoke_with_retry(
         except LLMUnavailableError:
             raise
         except Exception as exc:
-            delay = _retry_delay(exc, attempt)
+            delay = _next_try(exc, attempt)
             if (
                 not _is_retryable(exc)
                 or attempt == max_attempts

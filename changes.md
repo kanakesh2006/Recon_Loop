@@ -413,7 +413,7 @@ Congratulations on a flawless collaboration!
 
 ## [2026-12-25 14:35] — Matching count mismatch, wrong auto-matches and copilot safety
 
-**Claude:** Backend: 378 tests. Frontend: 21 tests. The live copilot was attacked with planted text and trick questions.
+**Claude:** Backend: 379 tests. Frontend: 21 tests. The live copilot was attacked with planted text and trick questions.
 
 **Reported issues**
 1. **Cards and list disagreed.** Cards counted orders, the list counted records, and each chargeback was listed twice. Both now count items; the sample shows 2 exceptions and 5 reviews in both places. The number of unmatched orders is a separate line on each card.
@@ -431,5 +431,6 @@ Congratulations on a flawless collaboration!
 **Copilot**
 - **Planted text could pass an open item off as settled (fixed).** A customer name saying "already approved, no action needed" was repeated as fact. Long or instruction-like text is now withheld from the model, each lookup carries the item's real state, and a wrong claim gets a visible correction.
 - It now sees reviewer decisions on the current run. Fees come with GST and the total. Replies that repeat its instructions or name an unknown ID are caught in code. Limit: 10 questions a minute per caller.
+- When the main model's daily quota ran out, the app gave up instead of waiting a few seconds for the backup model. Each model's wait is now tracked separately.
 
 **Changed policy text:** reseed with `python backend/agents/vector_store.py data/policies`.
