@@ -58,8 +58,8 @@ Matching uses no AI model, so the same files always give the same result. The AI
 - **The right answers are fixed first.** The generator records them as it creates each batch, and the pipeline never reads them.
 - **Trust the unseen batches more.** The sample batch was used during development. The unseen ones use seeds that were never looked at while writing the rules, and add 7 harder cases, such as payouts where every ID agrees but the money does not.
 - **The 3 misses** each have a twin: another order with the same price on the same day, and both bank references mistyped. The engine could not tell them apart, so it asked for review.
-- **Scoring is strict.** A genuine break that only reaches review counts as an error.
-- **Speed:** about 3,000 orders per second on the sample (median of 9 runs), and 3,000 to 7,500 per second on 10,000 orders, on a laptop.
+- **Scoring is strict.** A genuine break that only reaches review counts as an error, and a match counts as right only if it joins exactly the true rows.
+- **Speed:** 3,000 to 7,500 orders per second on a laptop, on the sample and on 10,000 orders alike. It varies with what else the laptop is doing.
 - **What this does not show:** the data is synthetic. It proves the engine handles the listed problems, not how often each happens in a real business.
 
 Full metrics and method: [`eval_report.md`](eval_report.md).
@@ -130,7 +130,7 @@ Open **http://localhost:5173** (API docs at **http://localhost:8000/docs**). To 
 ### Verification & Tests
 
 ```bash
-.venv\Scripts\python -m pytest                       # 403 tests, no network or keys needed
+.venv\Scripts\python -m pytest                       # 407 tests, no network or keys needed
 .venv\Scripts\python data\validate_ground_truth.py   # ground-truth sanity check
 cd frontend && npm run lint && npm test && npm run build   # 25 tests
 ```

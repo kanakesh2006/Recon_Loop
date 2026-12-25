@@ -465,3 +465,21 @@ Congratulations on a flawless collaboration!
 - IDs appear as in the uploaded files, rupees use Indian grouping, and sample customers have Indian names. Order IDs and amounts did not change.
 
 **Changed policy text:** reseed with `python backend/agents/vector_store.py data/policies`.
+
+---
+
+## [2026-12-25 19:50] — Evaluation report checked independently
+
+**Claude:** Backend: 407 tests. Frontend: 25 tests.
+
+**The accuracy figures were right.** A separate script, reading only the raw CSVs and not the project's scorer, reproduced them: 86 of 86 on the sample and 21,197 of 21,200 on the 200 unseen batches, with every answer key entry agreeing with the money in the files. Two more sets of 200 new batches gave 21,197 and 21,199.
+
+**Wording and scoring faults (fixed)**
+- The report said every decision was written to the audit trail. A run with `--no-upload` writes nothing, so it no longer says so.
+- "Every record the system could not resolve" listed only exceptions. The 5 items waiting for review are now listed too.
+- All the harder cases were described as "every identifier agrees but the money does not". That fits only some, so each kind is named.
+- One error in 30,000 orders would have printed as 100.0%. Rates are no longer rounded before they are formatted.
+- A match holding the right rows plus a wrong one counted as correct. The rows must now be exactly the true ones; the result is still 17,597 of 17,597.
+- AI explanations are labelled as such.
+
+**Speed** is quoted as a range. The same sample measured 2,977, 5,552 and 7,524 orders per second within a few hours, depending on what else the laptop was doing.
