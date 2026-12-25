@@ -36,10 +36,8 @@ function Results({
         <Notice tone="warning" title="Some rows need attention">
           <ul className="list-disc space-y-1 pl-5">
             {skipped.flatMap(({ source, issues }) =>
-              issues.map((issue) => (
-                <li key={`${source}-${issue}`}>
-                  {humanize(source)}: {issue}
-                </li>
+              issues.map(({ line, reason }) => (
+                <li key={`${source}-${line}`}>{`${humanize(source)} line ${line}: ${reason}`}</li>
               )),
             )}
           </ul>
