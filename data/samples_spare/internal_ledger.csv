@@ -1,0 +1,109 @@
+order_id,customer_name,amount,currency,order_date,payment_method,status,notes
+order_j174pi0mmhqf2n,Ucchal Buch,4228.00,INR,2026-10-11,wallet,completed,regular sale
+order_kwsdbwvmabwwss,Ekantika Ravi,51918.50,INR,2026-10-06,wallet,completed,regular sale
+order_9zp8iuox50qx44,Mohini Gole,2610.00,INR,2026-10-12,card,completed,regular sale
+order_ed8jchnuxfwx84,Praneel Malhotra,3905.00,INR,2026-10-19,wallet,completed,regular sale
+order_5qfqg8h7x68ihy,Faraj Om,10525.50,INR,2026-10-25,UPI,completed,regular sale
+order_c6gx2sxt1jgrzh,Ekalinga Kumar,63936.00,INR,2026-10-02,UPI,completed,regular sale
+order_b6pqxh18ac8kw2,Pavani Toor,65819.00,INR,2026-10-12,wallet,completed,regular sale
+order_3ddugiyevdvn9a,Naksh Nazareth,16300.00,INR,2026-10-29,wallet,completed,regular sale
+order_94oo2nmabf1o40,Theodore Rao,77535.50,INR,2026-10-24,wallet,completed,regular sale
+order_f2jikc4hl96ons,Lakshmi Gade,45684.00,INR,2026-10-17,wallet,completed,regular sale
+order_neqbzu1oi8tmrb,Kashvi Murty,87395.00,INR,2026-10-29,wallet,completed,regular sale
+order_i8lddhgpuzcp93,Rehaan Bhatia,486.99,INR,2026-10-03,netbanking,completed,regular sale
+order_vm04s3mgy3b02f,Vamakshi Kuruvilla,497.99,INR,2026-10-26,netbanking,completed,regular sale
+order_jbtw40cfu8gzlo,Anusha Sachdeva,4568.99,INR,2026-10-29,wallet,completed,regular sale
+order_g58mhiogogwfhs,Gaurav Goel,35365.99,INR,2026-10-04,wallet,completed,regular sale
+order_j2l0movf0qg4tb,Elijah Brar,228.00,INR,2026-10-17,netbanking,completed,regular sale
+order_kqj9im1wefkpcs,Ekansh Swaminathan,50508.00,INR,2026-10-02,card,completed,regular sale
+order_m1mknb2mk4kksf,Teerth Banik,3977.00,INR,2026-10-15,card,completed,regular sale
+order_ulmwyaugxxfqpd,Chavvi Tripathi,189.00,INR,2026-10-29,wallet,completed,regular sale
+order_huwx64irxtbicl,Ayaan Dara,11770.99,INR,2026-10-26,UPI,completed,regular sale
+order_bhofwk6brjtapi,Geetika Sethi,237.00,INR,2026-10-17,UPI,completed,regular sale
+order_twwm1ygduybgu8,Kai Balakrishnan,9545.00,INR,2026-10-19,netbanking,completed,regular sale
+order_3o9aagklt607df,Gautami Prabhu,496.00,INR,2026-10-06,netbanking,completed,regular sale
+order_ll6jris4k09t6t,Yachana Rajagopalan,21112.00,INR,2026-10-17,netbanking,completed,regular sale
+order_3azqemts6sll9m,Turvi Jha,86864.99,INR,2026-10-04,wallet,completed,regular sale
+order_ra2on4cetm553t,Triya Grewal,15872.99,INR,2026-10-25,UPI,completed,regular sale
+order_x8hr4ki6ht5360,Amruta Khosla,413.50,INR,2026-10-27,card,completed,regular sale
+order_ovb9c3datb996e,Vasana Lad,386.00,INR,2026-10-28,card,completed,regular sale
+order_dtwi73txgzm0sv,Tanish Pathak,866.99,INR,2026-10-06,card,completed,regular sale
+order_rbcejsc15w3v8z,Gopal Chana,78047.99,INR,2026-10-20,wallet,completed,regular sale
+order_1fmlbqt52qdj8c,Watika Sangha,14501.00,INR,2026-10-12,wallet,completed,regular sale
+order_3jecs99gi7ej2y,Aadhya Sawhney,39915.50,INR,2026-10-22,netbanking,completed,regular sale
+order_rovvlz7uaa2fjg,Zayan Sangha,792.99,INR,2026-10-17,card,completed,regular sale
+order_ifkxyh0u5nc1qo,Ishani Khurana,2050.00,INR,2026-10-19,wallet,completed,regular sale
+order_7qg8tnhcdhvias,Avi Hora,1767.50,INR,2026-10-20,UPI,completed,regular sale
+order_7jfrpmelb6q0b4,Liam Mannan,555.50,INR,2026-10-09,netbanking,completed,regular sale
+order_9ijhkvjehf8z16,Matthew Ramaswamy,680.99,INR,2026-10-09,UPI,completed,regular sale
+order_wy7ljaoxrxtk2x,Samesh Kurian,3668.00,INR,2026-10-28,card,completed,regular sale
+order_y643egjogcf1jb,Rishi Ramachandran,4150.99,INR,2026-10-28,card,completed,regular sale
+order_t0oftjki9f7c48,Brinda Madan,1686.00,INR,2026-10-15,netbanking,completed,regular sale
+order_jtqc4v0ss5lxcc,Harsh Chauhan,76150.00,INR,2026-10-18,netbanking,completed,regular sale
+order_dtz0vi0n0hdpez,Zayyan Sabharwal,2785.00,INR,2026-10-30,netbanking,completed,regular sale
+order_5kv25ossy9dvl9,Alexander Shukla,1372.00,INR,2026-10-28,netbanking,completed,regular sale
+order_vd97jhz2bgppc0,Liam Arora,54790.00,INR,2026-10-23,netbanking,completed,regular sale
+order_q7mpyphsn7hctp,Simon Mukherjee,1822.00,INR,2026-10-26,card,completed,regular sale
+order_sgra01kw9ism13,Mohini Dash,800.00,INR,2026-10-16,wallet,completed,regular sale
+order_zvcticlf9s578a,Omisha Krishnamurthy,2878.00,INR,2026-10-11,card,completed,regular sale
+order_smzenmvdmpt96m,Rushil Raju,33072.00,INR,2026-10-20,wallet,completed,regular sale
+order_r6wirkhk1immim,Robert Dhingra,365.00,INR,2026-10-08,card,completed,regular sale
+order_14qluvpo65t81x,Onkar Natarajan,2428.00,INR,2026-10-19,card,completed,regular sale
+order_kdrcznon2weder,Lajita Desai,72134.00,INR,2026-10-12,UPI,completed,regular sale
+order_fphyl4esx28lap,Qabil Arya,15763.00,INR,2026-10-25,netbanking,completed,regular sale
+order_vtu1ei237xkpm9,Yahvi Narayanan,4315.00,INR,2026-10-07,netbanking,completed,regular sale
+order_oj6lob6ix2qajm,Oscar Mangal,5508.00,INR,2026-10-20,wallet,completed,regular sale
+order_1hltlecd9l5b9x,Shaurya Shukla,86464.99,INR,2026-10-02,wallet,completed,regular sale
+order_v65pq0479p0eya,William Bora,14063.99,INR,2026-10-07,wallet,completed,regular sale
+order_ckskhh6axzc0gv,Reyansh Chaudhuri,68109.50,INR,2026-10-23,wallet,completed,regular sale
+order_m4u64oaeancl1x,Urvi Dhingra,450.50,INR,2026-10-27,UPI,completed,regular sale
+order_fcjyd9kf0samxu,Watika Brahmbhatt,578.00,INR,2026-10-03,card,completed,regular sale
+order_xi8e6a2mozo1wc,Yagnesh Thakkar,1104.00,INR,2026-10-27,card,completed,regular sale
+order_w62hix3x87kpp7,Sudiksha Dhar,171.99,INR,2026-10-23,card,completed,regular sale (bundled payout)
+order_zjjnci25dycg8e,Tanvi Subramanian,1454.99,INR,2026-10-15,netbanking,completed,regular sale (bundled payout)
+order_to1g7m614bicjs,Girik Kakar,24680.00,INR,2026-10-19,card,completed,regular sale (bundled payout)
+order_ng2kjki7t483v9,Zarna Bir,99207.00,INR,2026-10-01,UPI,completed,regular sale (bundled payout)
+order_w6tcih6p214kw0,Sathvik Shenoy,4947.99,INR,2026-10-03,UPI,completed,regular sale (bundled payout)
+order_llfblmsz3e3xaf,Om Raju,402.00,INR,2026-10-13,netbanking,completed,regular sale (bundled payout)
+order_do7dy5i5l3k7j3,Sara Bedi,4504.00,INR,2026-10-13,card,completed,partial refund of Rs 1138.45 issued
+order_u4n2948zc1w71j,Lipika Dyal,1349.00,INR,2026-10-24,UPI,completed,partial refund of Rs 291.14 issued
+order_e754cj6enin4o5,Aishani Butala,53652.00,INR,2026-10-20,wallet,completed,partial refund of Rs 12303.18 issued
+order_rj42y6fjwps8i2,Banjeet Sani,12753.99,INR,2026-10-30,netbanking,completed,fee/tax rounding difference of Rs 0.32
+order_jvv6v3y3fy4gs3,Amrita Loke,7326.99,INR,2026-10-05,wallet,completed,fee/tax rounding difference of Rs 1.09
+order_a9a5w98irh3u52,Urishilla Menon,231.00,INR,2026-10-23,UPI,completed,fee/tax rounding difference of Rs 1.65
+order_9iqwob0riwr5nf,Nihal Divan,7947.99,INR,2026-10-12,UPI,completed,fee/tax rounding difference of Rs -0.67
+order_7w6mu6agpa9be3,Dalbir Bansal,194.00,INR,2026-10-15,netbanking,completed,regular sale
+order_7w6mu6agpa9be3,Dalbir Bansal,194.00,INR,2026-10-15,netbanking,completed,duplicate entry - do not match twice
+order_or4kj204yboq5t,Yoshita Chandran,17748.99,INR,2026-10-12,netbanking,completed,regular sale
+order_or4kj204yboq5t,Yoshita Chandran,17748.99,INR,2026-10-12,netbanking,completed,duplicate entry - do not match twice
+order_2gwmxti5gew9er,Zehaan Tank,865.99,INR,2026-10-26,card,completed,delayed settlement: 3-5 day lag
+order_5641s7jrhp22q2,Vanya Pau,3973.50,INR,2026-10-08,UPI,completed,delayed settlement: 3-5 day lag
+order_9t9unh4aujo8f9,Ekani Goswami,1244.00,INR,2026-10-07,card,completed,delayed settlement: 3-5 day lag
+order_x0uzp8z0tu1rfb,Shravya Pillai,700.00,INR,2026-10-02,wallet,completed,regular sale
+order_p2k12yehoifwqd,Ekapad Palan,4989.99,INR,2026-10-18,wallet,completed,regular sale
+order_86tzh2nto22pjf,Tara Sharaf,535.00,INR,2026-10-19,UPI,completed,regular sale
+order_2fq7q4eedpfgyo,Bachittar Natarajan,2048.00,INR,2026-10-02,card,pending,awaiting settlement
+order_covoubsiiypw12,Nimrat Thaker,450.00,INR,2026-10-11,netbanking,pending,awaiting settlement
+order_4cxsnkc6hr7i4h,Tanmayi Sachar,9908.00,INR,2026-10-30,UPI,pending,awaiting settlement
+order_90f9cba3tybvv9,Vidhi Sethi,31927.50,INR,2026-10-18,card,completed,regular sale (later disputed)
+order_640lp1196nmw0w,Jalsa Nazareth,1930.50,INR,2026-10-26,wallet,completed,regular sale (later disputed)
+order_29wzr47ze56l4z,Gagan Barad,942.00,INR,2026-10-16,UPI,completed,gateway withheld money without declaring a refund
+order_u26ne8esjwyp6w,Jeet Sastry,23919.50,INR,2026-10-19,UPI,completed,gateway withheld money without declaring a refund
+order_q0960idc2iqxq0,Frado Verma,2595.99,INR,2026-10-30,card,completed,gateway withheld money without declaring a refund
+order_ir7rup5a63tvgd,Vedika Subramanian,11906.00,INR,2026-10-30,UPI,completed,gateway captured less than the ledger order value
+order_0xqfocm9pjwpoj,Faqid Vora,2879.00,INR,2026-10-07,card,completed,gateway captured less than the ledger order value
+order_wq5pes1a4d033o,Chasmum Mahajan,20632.50,INR,2026-10-26,netbanking,completed,gateway charged twice the scheduled fee
+order_9ssrkdkp67xvta,Damini Mukhopadhyay,8609.99,INR,2026-10-08,wallet,completed,gateway charged twice the scheduled fee
+order_73lkvyq18h7mwo,Ekaraj Peri,887.00,INR,2026-10-09,card,completed,gateway charged twice the scheduled fee
+order_heruq7s550k4yw,Hemani Randhawa,861.99,INR,2026-10-23,card,completed,bank credited less than the gateway settled
+order_jw6irx5u586gwi,Aahana Batra,332.00,INR,2026-10-14,card,completed,bank credited less than the gateway settled
+order_eei5fhf2u6c4lk,Widisha Pandya,653.00,INR,2026-10-26,wallet,completed,settled at the gateway but never reached the bank
+order_h4bzjoy26xs7n9,Jyoti Agate,2618.50,INR,2026-10-08,UPI,completed,settled at the gateway but never reached the bank
+order_kasywwkv9rq1as,Laksh Bajaj,4115.00,INR,2026-10-19,UPI,completed,settled at the gateway but never reached the bank
+order_hv7pg67i652mww,Hardik Vig,7306.00,INR,2026-10-02,wallet,completed,bank credit off by Rs 0.78
+order_ev0i9k7liffko6,Patrick Verma,46013.00,INR,2026-10-07,wallet,completed,bank credit off by Rs -1.20
+order_jfbe05jver9d8f,Warhi Dani,16187.00,INR,2026-10-05,UPI,completed,bank credit off by Rs 0.12
+order_s40itd85pletgw,Lavanya Thaker,361.00,INR,2026-10-10,wallet,completed,"same price and day as another order, UTR mistyped"
+order_wjklhf8f9urvd0,Vedika Gala,361.00,INR,2026-10-10,wallet,completed,"same price and day as another order, UTR mistyped"
+order_e5jm8riz1kyctw,Vanya Varghese,6801.50,INR,2026-10-16,UPI,completed,"same price and day as another order, UTR mistyped"
+order_g5ebjklyt8ywep,Vinaya Ghose,6801.50,INR,2026-10-16,UPI,completed,"same price and day as another order, UTR mistyped"

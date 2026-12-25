@@ -297,11 +297,40 @@ def test_cards_list_and_copilot_agree(client, restarted):
     assert statuses.count("exception") == queue["exception_items"] == 2
     assert statuses.count("needs_review") == queue["review_items"] == 5
     assert (result["exception_items"], result["review_items"]) == (2, 5)
+    assert (
+        queue["causes"]
+        == result["causes"]
+        == {
+            "exception": {"chargeback": 2},
+            "needs_review": {"pending_settlement": 3, "duplicate_ledger_entry": 2},
+        }
+    )
     first_ids = [item["txn_ids"][0] for item in queue["exceptions"]]
     assert _listed(tools.list_open_items.invoke({})) == first_ids
     assert "7 (2 exceptions, 5 needs review)" in (
         tools.get_reconciliation_summary.invoke({})
     )
+
+
+@pytest.mark.parametrize("offline", [False, True])
+def test_every_matched_order_can_be_inspected(client, offline):
+    if offline:
+        client.audit.client = None
+    result = _finish(client, client.post("/api/process/sample"))["result"]
+
+    page = client.get("/api/matches?limit=10&offset=5").json()
+    everything = client.get("/api/matches?limit=500").json()
+
+    assert page["matches"] == everything["matches"][5:15]
+    assert page["total"] == len(everything["matches"])
+    assert page["total"] + result["queue_records"] == result["total_records"]
+    orders = [
+        txn_id
+        for match in everything["matches"]
+        for txn_id in match["txn_ids"]
+        if txn_id.startswith("led_")
+    ]
+    assert len(orders) == len(set(orders)) == result["auto_matched_count"] == 81
 
 
 def test_copilot_does_not_answer_from_sample_data_before_a_run(client):
@@ -343,6 +372,7 @@ def test_errors_carry_cors_headers(client):
 API_CALLS = [
     ("GET", "/api/stats"),
     ("GET", "/api/exceptions"),
+    ("GET", "/api/matches"),
     ("GET", "/api/jobs/x"),
     ("GET", "/api/jobs/x/stream"),
     ("POST", "/api/chat"),

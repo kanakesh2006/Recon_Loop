@@ -9,7 +9,7 @@ __pycache__/
 venv/
 .pytest_cache/
 
-# Node (frontend, added later)
+# Node
 node_modules/
 frontend/dist/
 

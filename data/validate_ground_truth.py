@@ -94,7 +94,8 @@ def validate(data_dir: Path) -> list[str]:
             errors.append(
                 f"event {row['order_id']} references missing settlement {row['settlement_id']}"
             )
-        if row["bank_reference"] not in bank_references:
+        never_banked = row["edge_case_label"] == "missing_bank_credit"
+        if not never_banked and row["bank_reference"] not in bank_references:
             errors.append(
                 f"event {row['order_id']} references missing bank row {row['bank_reference']}"
             )
@@ -148,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     missing_files = [name for name in required if not (data_dir / name).exists()]
     if missing_files:
         print(f"ERROR: missing files in {data_dir}: {missing_files}")
-        print("Run: python data/generate_synthetic.py --count 60 --output data/samples")
+        print("Run: python data/generate_synthetic.py")
         return 1
 
     errors = validate(data_dir)

@@ -10,7 +10,9 @@ Clean records and deliberately-injected edge cases (see docs/raw_schemas.md) are
 generated together so ground truth is known before the pipeline ever runs.
 
 Usage:
-    python data/generate_synthetic.py --count 60 --output data/samples --seed 42
+    python data/generate_synthetic.py                      # data/samples, seed 42
+    python data/generate_synthetic.py --output data/samples_spare --seed 2027 \\
+        --stress --start 2026-10-01                        # the spare batch
 """
 
 from __future__ import annotations
@@ -59,7 +61,7 @@ GROUND_TRUTH_COLUMNS = [
     "notes",
 ]
 
-# Edge-case mix from the build doc (Section 6) / implementation plan (P1-04).
+# Edge-case mix from the build doc (Section 6).
 # bundled_match: 2 bundles x 3 orders each = 6 events.
 EDGE_CASE_COUNTS = {
     "bundled_match": 2,
@@ -154,10 +156,11 @@ def make_typo(value: str) -> str:
 
 
 class SyntheticGenerator:
-    def __init__(self, seed: int):
+    def __init__(self, seed: int, start: date = BASE_DATE):
         random.seed(seed)
         Faker.seed(seed)
-        self.fake = Faker()
+        self.fake = Faker("en_IN")
+        self.start = start
         self.merchant_id = gen_merchant_id()
         self.ledger_rows: list[dict] = []
         self.settlement_rows: list[dict] = []
@@ -167,7 +170,7 @@ class SyntheticGenerator:
     # ------------------------------------------------------------------ helpers
 
     def _rand_order_date(self) -> date:
-        return BASE_DATE + timedelta(days=random.randint(0, DATE_SPREAD_DAYS - 1))
+        return self.start + timedelta(days=random.randint(0, DATE_SPREAD_DAYS - 1))
 
     def _new_order(self) -> tuple[str, Decimal, date, str, str]:
         return (
@@ -658,9 +661,13 @@ class SyntheticGenerator:
 
 
 def generate(
-    count: int, edge_cases: bool, seed: int, stress: bool = False
+    count: int,
+    edge_cases: bool,
+    seed: int,
+    stress: bool = False,
+    start: date = BASE_DATE,
 ) -> SyntheticGenerator:
-    gen = SyntheticGenerator(seed=seed)
+    gen = SyntheticGenerator(seed=seed, start=start)
     for _ in range(count):
         gen.clean_event()
     if edge_cases:
@@ -701,6 +708,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="also inject breaks where identifiers agree but the money does not",
     )
+    parser.add_argument(
+        "--start",
+        type=date.fromisoformat,
+        default=BASE_DATE,
+        help=f"first order date (default: {BASE_DATE})",
+    )
     args = parser.parse_args(argv)
 
     if args.count < 1:
@@ -711,6 +724,7 @@ def main(argv: list[str] | None = None) -> int:
         edge_cases=args.edge_cases,
         seed=args.seed,
         stress=args.stress,
+        start=args.start,
     )
 
     out_dir = Path(args.output)
