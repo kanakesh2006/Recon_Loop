@@ -4,22 +4,22 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.agents.llm import groq_api_key
 from backend.api.routes import chat, dashboard, processing
 from backend.api.schemas import HealthResponse
+from backend.api.security import require_access
 from backend.audit.repository import NotFound, StoreUnavailable
 from backend.config import cors_origins, env_str, max_upload_bytes
 
 VERSION = "1.1.0"
 
 app = FastAPI(title="ReconLoop API", version=VERSION)
-app.include_router(dashboard.router)
-app.include_router(chat.router)
-app.include_router(processing.router)
+for module in (dashboard, chat, processing):
+    app.include_router(module.router, dependencies=[Depends(require_access)])
 
 
 @app.middleware("http")
@@ -36,7 +36,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins(),
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 

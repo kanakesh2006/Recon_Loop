@@ -22,7 +22,13 @@ const BUBBLES = {
   error: "border border-danger/40 bg-danger-soft text-danger",
 };
 
-const newSessionId = () => `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+// Whoever knows this id can continue the conversation, so it must be unguessable.
+const newSessionId = () =>
+  Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join("-");
+
+// Answers can quote uploaded data. An image or link in one could be planted there to
+// leak the conversation to another site, so neither is ever rendered.
+const BLOCKED_ELEMENTS = ["img", "a"];
 
 interface CopilotChatProps {
   input: string;
@@ -79,7 +85,13 @@ export default function CopilotChat({ input, onInputChange }: CopilotChatProps) 
           >
             {role === "copilot" ? (
               <div className="markdown">
-                <Markdown remarkPlugins={[remarkGfm]}>{content}</Markdown>
+                <Markdown
+                  remarkPlugins={[remarkGfm]}
+                  disallowedElements={BLOCKED_ELEMENTS}
+                  unwrapDisallowed
+                >
+                  {content}
+                </Markdown>
               </div>
             ) : (
               content

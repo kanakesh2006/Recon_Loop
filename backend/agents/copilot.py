@@ -64,7 +64,6 @@ def _recent_messages(state: dict) -> dict:
 class CopilotSession:
     def __init__(self) -> None:
         self.rate_limiter = SHARED_LIMITER
-        self.thread_id = "reconloop-copilot"
         self.memory = MemorySaver()
         self._threads: OrderedDict[str, None] = OrderedDict()
         self._lock = threading.Lock()
@@ -95,12 +94,14 @@ class CopilotSession:
         return self.agent is not None
 
     def ask(self, question: str, session_id: str | None = None) -> str:
+        """Answer a question, remembering the conversation only if it has a session_id."""
         if not self.agent:
             return COPILOT_UNAVAILABLE_MESSAGE
         if not question.strip():
             return "Please ask a question."
 
-        thread_id = session_id or self.thread_id
+        # Callers without a session must not see each other's questions.
+        thread_id = session_id or f"once-{uuid4().hex}"
         self._touch(thread_id)
         self.rate_limiter.wait()
         # A stable message id makes retries replace the question, not repeat it.
@@ -116,6 +117,9 @@ class CopilotSession:
             # A turn that died mid tool call would poison every later one.
             self._forget(thread_id)
             return COPILOT_ERROR_MESSAGE
+        finally:
+            if not session_id:
+                self._forget(thread_id)
 
     def _touch(self, thread_id: str) -> None:
         with self._lock:

@@ -47,7 +47,7 @@ def test_copilot_ask_returns_response_with_thread_memory(monkeypatch):
     assert answer.startswith("Order order_1 settled")
     assert len(fake_agent.calls) == 1
     _, config = fake_agent.calls[0]
-    assert config["configurable"]["thread_id"] == session.thread_id
+    assert config["configurable"]["thread_id"]
 
 
 def test_copilot_blank_question_short_circuits(monkeypatch):
@@ -110,6 +110,15 @@ def _scripted_session(monkeypatch, **kwargs):
 
 def _human_texts(messages):
     return [m.content for m in messages if m.type == "human"]
+
+
+def test_questions_without_a_session_are_not_remembered(monkeypatch):
+    session, model = _scripted_session(monkeypatch)
+    session.ask("salary of alice")
+    session.ask("hello")
+
+    assert _human_texts(model.seen[-1]) == ["hello"]
+    assert not session.memory.storage
 
 
 def test_sessions_do_not_share_memory(monkeypatch):

@@ -51,6 +51,11 @@ def cors_origins() -> list[str]:
     return [origin.strip() for origin in raw.split(",") if origin.strip()]
 
 
+def access_token() -> str:
+    """Shared secret for the API; empty means open access."""
+    return env_str("ACCESS_TOKEN")
+
+
 def max_upload_bytes() -> int:
     return env_int("MAX_UPLOAD_MB", 10, minimum=1) * 1024 * 1024
 

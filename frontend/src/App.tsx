@@ -1,3 +1,4 @@
+import AccessGate from "./components/AccessGate";
 import Dashboard from "./components/Dashboard";
 import ThemeToggle from "./components/ThemeToggle";
 import { useHashPage } from "./hooks/useHashPage";
@@ -55,8 +56,12 @@ export default function App() {
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
         {page === "home" && <Hero onGetStarted={() => goTo("dashboard")} />}
-        {page === "dashboard" && <Dashboard onUpload={() => goTo("upload")} />}
-        {page === "upload" && <DocumentUpload onDone={() => goTo("dashboard")} />}
+        {page !== "home" && (
+          <AccessGate>
+            {page === "dashboard" && <Dashboard onUpload={() => goTo("upload")} />}
+            {page === "upload" && <DocumentUpload onDone={() => goTo("dashboard")} />}
+          </AccessGate>
+        )}
       </main>
 
       <footer className="border-t border-line px-4 py-4 text-center text-xs text-muted">

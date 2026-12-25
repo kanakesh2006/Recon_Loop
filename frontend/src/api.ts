@@ -1,3 +1,5 @@
+import { getAccessToken, lockAccess } from "./access";
+
 const API_BASE: string = import.meta.env.VITE_API_BASE ?? "http://localhost:8000";
 
 export const SOURCES = ["ledger", "settlement", "bank"] as const;
@@ -69,6 +71,8 @@ export interface JobResult {
   review_count: number;
   exception_count: number;
   match_rate: number;
+  total_records: number;
+  queue_records: number;
   exposure_paise: number;
   processing_time_ms: number;
   explained_by_llm: number;
@@ -77,7 +81,7 @@ export interface JobResult {
     rows_read: number;
     rows_ingested: number;
     rows_skipped: number;
-    issues: string[];
+    issues: { line: number; reason: string }[];
   }[];
   audit: { run_id: string; persisted: boolean; records_written: number };
 }
@@ -100,15 +104,20 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function send(path: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  const token = getAccessToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}${path}`, init);
+    response = await fetch(`${API_BASE}${path}`, { ...init, headers });
   } catch (error) {
     if (init?.signal?.aborted) throw error;
     throw new ApiError(`Cannot reach the ReconLoop API at ${API_BASE}. Is it running?`, 0);
   }
-  if (response.ok) return response.json() as Promise<T>;
+  if (response.ok) return response;
+  if (response.status === 401) lockAccess();
 
   const body: unknown = await response.json().catch(() => null);
   const detail = (body as { detail?: unknown } | null)?.detail;
@@ -116,6 +125,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     typeof detail === "string" ? detail : `Request failed (HTTP ${response.status})`,
     response.status,
   );
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await send(path, init)).json() as Promise<T>;
 }
 
 function postJson<T>(path: string, body: unknown): Promise<T> {
@@ -176,6 +189,24 @@ export async function startSample(): Promise<string> {
 const POLL_MS = 1500;
 const MAX_POLL_FAILURES = 5;
 
+/** Calls `onData` for each Server-Sent Event. EventSource cannot send the access token. */
+async function readEvents(path: string, onData: (data: string) => void, signal: AbortSignal) {
+  const { body } = await send(path, { signal });
+  if (!body) return;
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    buffer += value;
+    const events = buffer.split("\n\n");
+    buffer = events.pop() ?? "";
+    for (const event of events) {
+      if (event.startsWith("data: ")) onData(event.slice("data: ".length));
+    }
+  }
+}
+
 /**
  * Follow a job until it finishes. Uses the event stream and falls back to polling if the
  * stream drops or a proxy blocks it. Returns a function that stops watching.
@@ -186,14 +217,14 @@ export function watchJob(
   onLost: (error: Error) => void,
 ): () => void {
   const path = `/api/jobs/${encodeURIComponent(jobId)}`;
-  const stream = new EventSource(`${API_BASE}${path}/stream`);
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   let failures = 0;
 
   const stop = () => {
     stopped = true;
-    stream.close();
+    controller.abort();
     clearTimeout(timer);
   };
 
@@ -205,7 +236,7 @@ export function watchJob(
 
   const poll = async () => {
     try {
-      receive(await request<Job>(path));
+      receive(await request<Job>(path, { signal: controller.signal }));
       failures = 0;
     } catch (error) {
       if (stopped) return;
@@ -223,11 +254,11 @@ export function watchJob(
     if (!stopped) timer = setTimeout(() => void poll(), POLL_MS);
   };
 
-  stream.onmessage = (event: MessageEvent<string>) => receive(JSON.parse(event.data) as Job);
-  stream.onerror = () => {
-    stream.close();
-    if (!stopped) void poll();
-  };
+  readEvents(`${path}/stream`, (data) => receive(JSON.parse(data) as Job), controller.signal)
+    .catch(() => undefined) // polling reports the reason if the job is really unreachable
+    .then(() => {
+      if (!stopped) void poll();
+    });
 
   return stop;
 }

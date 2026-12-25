@@ -129,6 +129,17 @@ def test_ledger_without_usable_rows_fails_with_a_reason(client):
     assert "No usable ledger rows" in job["error"]
 
 
+def test_skipped_rows_are_reported_with_line_and_reason(client):
+    name, content, kind = SAMPLE_FILES["ledger_file"]
+    content += b"order_bad,X,abc,INR,2026-07-01,UPI,completed,\n"
+    files = {**SAMPLE_FILES, "ledger_file": (name, content, kind)}
+    job = _finish(client, client.post("/api/process/start", files=files))
+    ledger = job["result"]["ingestion"][0]
+    assert ledger["rows_skipped"] == 1
+    assert ledger["issues"][0]["line"] == 90
+    assert "amount" in ledger["issues"][0]["reason"]
+
+
 def test_unexpected_failure_is_generic(client, monkeypatch):
     def boom(directory):
         raise RuntimeError("/home/secret/path exploded")
@@ -268,3 +279,56 @@ def test_errors_carry_cors_headers(client):
     response = client.get("/api/stats", headers={"Origin": "http://localhost:5173"})
     assert response.status_code == 404
     assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+API_CALLS = [
+    ("GET", "/api/stats"),
+    ("GET", "/api/exceptions"),
+    ("GET", "/api/jobs/x"),
+    ("GET", "/api/jobs/x/stream"),
+    ("POST", "/api/chat"),
+    ("POST", "/api/process/sample"),
+    ("POST", "/api/process/start"),
+    ("POST", "/api/upload/preview"),
+    ("POST", "/api/exceptions/00000000-0000-0000-0000-000000000000/resolve"),
+]
+
+
+def test_the_access_list_covers_every_route():
+    documented = {
+        (method.upper(), path)
+        for path, methods in app.openapi()["paths"].items()
+        for method in methods
+        if path.startswith("/api")
+    }
+    assert len(documented) == len(API_CALLS)
+
+
+@pytest.mark.parametrize(("method", "path"), API_CALLS)
+def test_access_token_guards_every_route(client, monkeypatch, method, path):
+    monkeypatch.setenv("ACCESS_TOKEN", "s3cret")
+    for header in (None, "Bearer wrong", "Basic s3cret", "Bearer", "Bearer é".encode()):
+        headers = {"Authorization": header} if header else {}
+        assert client.request(method, path, headers=headers).status_code == 401
+    accepted = {"Authorization": "Bearer s3cret"}
+    assert client.request(method, path, headers=accepted).status_code != 401
+
+
+def test_health_stays_open_when_a_token_is_set(client, monkeypatch):
+    monkeypatch.setenv("ACCESS_TOKEN", "s3cret")
+    assert client.get("/health").status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("origin", "status"),
+    [
+        ("https://evil.example", 403),
+        ("null", 403),
+        ("http://localhost:5173", 202),
+        ("http://testserver", 202),
+        (None, 202),
+    ],
+)
+def test_other_websites_cannot_start_jobs(client, origin, status):
+    headers = {"Origin": origin} if origin else {}
+    assert client.post("/api/process/sample", headers=headers).status_code == status

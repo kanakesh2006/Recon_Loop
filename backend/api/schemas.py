@@ -101,10 +101,44 @@ class JobResponse(BaseModel):
     message: str
 
 
+class SkippedRow(BaseModel):
+    line: int
+    reason: str
+
+
+class SourceReport(BaseModel):
+    source: Literal["ledger", "settlement", "bank"]
+    rows_read: int
+    rows_ingested: int
+    rows_skipped: int
+    issues: list[SkippedRow]
+
+
+class AuditOutcome(BaseModel):
+    run_id: str
+    persisted: bool
+    records_written: int
+
+
+class JobResult(BaseModel):
+    total_events: int
+    auto_matched_count: int
+    review_count: int
+    exception_count: int
+    match_rate: float
+    total_records: int
+    queue_records: int
+    exposure_paise: int
+    processing_time_ms: float
+    explained_by_llm: int
+    ingestion: list[SourceReport]
+    audit: AuditOutcome
+
+
 class JobStatusResponse(BaseModel):
     job_id: str
     status: Literal["pending", "processing", "completed", "failed"]
     progress: int
     message: str
-    result: dict | None = None
+    result: JobResult | None = None
     error: str | None = None

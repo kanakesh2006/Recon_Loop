@@ -16,6 +16,7 @@ for _name in (
     "HUGGING_FACE_API_KEY",
     "HF_TOKEN",
     "LANGSMITH_API_KEY",
+    "ACCESS_TOKEN",
     "FEE_PERCENT",
     "FEE_FLAT_RUPEES",
     "FEE_TAX_PERCENT",
