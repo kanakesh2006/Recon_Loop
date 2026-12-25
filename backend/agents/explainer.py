@@ -21,6 +21,7 @@ from backend.agents.llm import (
 from backend.agents.tools import (
     EXPLAINER_TOOLS,
     describe_past_decisions,
+    plain_ids,
     visible,
 )
 from backend.config import max_llm_explanations
@@ -119,7 +120,7 @@ class ExceptionExplainer:
             )
         except LLMUnavailableError:
             return DEGRADED_MESSAGE, None
-        text, confidence = _split_confidence(answer)
+        text, confidence = _split_confidence(plain_ids(answer))
         return (text, confidence) if text else (DEGRADED_MESSAGE, None)
 
     def explain_queue(

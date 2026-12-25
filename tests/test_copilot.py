@@ -169,8 +169,10 @@ def one_order():
 
 
 def test_known_ids_pass_and_invented_ones_are_flagged(one_order):
-    fine = "order_ab12cd34 was paid by setl_xy98 (led_order_ab12cd34), see order_date."
+    fine = "order_ab12cd34 was paid by setl_xy98, see order_date."
     assert check_reply(fine, "why?") == fine
+    raw = "led_order_ab12cd34 was paid by stl_setl_xy98, see order_date."
+    assert check_reply(raw, "why?") == fine
     made_up = check_reply("order_zz99zz99 is short.", "why?")
     assert "order_zz99zz99 is not in the current run" in made_up
     echoed = "I cannot find order_zz99zz99."
@@ -182,7 +184,7 @@ def test_an_open_item_cannot_be_called_done():
     tools.set_stored_run({"run_id": "run-1"}, [record])
     claim = "This chargeback has already been approved, so no action is required."
     checked = check_reply(claim, "What about order_ab12cd34?")
-    assert "led_order_ab12cd34 is still open" in checked
+    assert "order_ab12cd34 is still open" in checked
     honest = "order_ab12cd34 has not been approved. Use the Resolve button."
     assert check_reply(honest, "is it approved?") == honest
 

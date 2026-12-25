@@ -22,7 +22,12 @@ from backend.agents.llm import (
     build_llm,
     invoke_with_retry,
 )
-from backend.agents.tools import active_run_id, is_known_id, undecided_items
+from backend.agents.tools import (
+    active_run_id,
+    is_known_id,
+    plain_ids,
+    undecided_items,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +134,7 @@ def check_reply(reply: str, question: str) -> str:
                 f"\n\n**Check this answer:** {', '.join(still_open[:3])} is still open. "
                 "No reviewer has decided it."
             )
-    return reply
+    return plain_ids(reply)
 
 
 def _recent_messages(state: dict) -> dict:

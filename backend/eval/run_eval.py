@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from statistics import median
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
@@ -19,7 +20,9 @@ from backend.agents.tools import set_active_result
 from backend.audit.supabase_client import AuditLogger
 from backend.eval.harness import evaluate_pipeline
 from backend.eval.reporter import generate_markdown_report
-from backend.eval.robustness import evaluate_seeds, load_generator, run_batch
+from backend.eval.robustness import evaluate_unseen, load_generator, run_batch
+
+_TIMED_RUNS = 9
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -33,8 +36,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--stress-seeds",
         type=int,
-        default=25,
-        help="extra stress batches to evaluate (0 to skip)",
+        default=200,
+        help="unseen stress batches to evaluate (0 to skip)",
     )
     parser.add_argument(
         "--no-llm", action="store_true", help="use rule-based explanations only"
@@ -56,6 +59,9 @@ def main(argv: list[str] | None = None) -> int:
         ["--count", str(args.count), "--output", str(out_dir), "--seed", str(args.seed)]
     )
     result = run_batch(out_dir)
+    # One run says more about what else the machine is doing than about the pipeline.
+    times = [run_batch(out_dir).stats["processing_time_ms"] for _ in range(_TIMED_RUNS)]
+    result.stats["processing_time_ms"] = median(times)
 
     set_active_result(result)
     explainer = ExceptionExplainer()
@@ -67,9 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"explanations: {explained} by LLM, {len(result.queue) - explained} by rules")
 
     metrics = evaluate_pipeline(result, str(out_dir / "ground_truth.csv"))
-    robustness = (
-        evaluate_seeds(range(1, args.stress_seeds + 1)) if args.stress_seeds else None
-    )
+    robustness = evaluate_unseen(args.stress_seeds) if args.stress_seeds else None
     report_path = Path(args.report)
     report_path.write_text(
         generate_markdown_report(metrics, seed=args.seed, robustness=robustness),
@@ -83,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"throughput:        {metrics.records_per_second:,.0f} events/sec")
     if robustness:
         print(
-            f"stress batches:    {robustness.correctly_routed:,}/{robustness.events:,} "
+            f"unseen batches:    {robustness.correctly_routed:,}/{robustness.events:,} "
             f"routed as expected, {robustness.missed_breaks} missed breaks"
         )
     print(f"report written to: {report_path}")

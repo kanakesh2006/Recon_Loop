@@ -5,10 +5,10 @@ from types import SimpleNamespace
 
 from backend.agents.explainer import ExceptionExplainer
 from backend.agents.llm import RateLimiter
-from backend.eval import run_eval
+from backend.eval import robustness, run_eval
 from backend.eval.harness import evaluate_pipeline
 from backend.eval.reporter import generate_markdown_report
-from backend.eval.robustness import evaluate_seeds
+from backend.eval.robustness import evaluate_seeds, run_batch
 from backend.matching.pipeline import run_matching_pipeline
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -69,6 +69,19 @@ def test_stress_batches_never_hide_a_break():
     assert {"short_settlement", "same_price_typos"} <= set(result.per_category)
 
 
+def test_the_spare_batch_ships_with_right_answers():
+    spare = PROJECT_ROOT / "data" / "samples_spare"
+    metrics = evaluate_pipeline(run_batch(spare), str(spare / "ground_truth.csv"))
+    assert (metrics.total_events, metrics.auto_matched_count) == (106, 88)
+    assert metrics.correctly_routed_rate == metrics.link_accuracy == 1.0
+
+
+def test_parallel_batches_give_the_same_result(monkeypatch):
+    monkeypatch.setattr(robustness, "FIRST_UNSEEN_SEED", 500)
+    monkeypatch.setattr(robustness, "_SEEDS_PER_TASK", 2)
+    assert robustness.evaluate_unseen(3) == evaluate_seeds(range(500, 503))
+
+
 def test_run_eval_explains_exceptions_with_the_llm(tmp_path, monkeypatch):
     """The CLI used to crash here: it stored the (text, confidence) tuple as text."""
     agent = SimpleNamespace(
@@ -88,4 +101,4 @@ def test_run_eval_explains_exceptions_with_the_llm(tmp_path, monkeypatch):
     assert exit_code == 0
     text = report.read_text(encoding="utf-8")
     assert "Explanation: Disputed." in text
-    assert "## 8. Robustness Across Seeds" in text
+    assert "## 8. Unseen Batches" in text

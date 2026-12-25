@@ -7,13 +7,22 @@ and the evaluation bar, including the mandatory honest exception list.
 from __future__ import annotations
 
 from datetime import datetime
+from math import floor
 
 from backend.eval.harness import EvalMetrics
 from backend.eval.robustness import RobustnessResult
 
 
 def _pct(value: float | None) -> str:
-    return "n/a" if value is None else f"{value * 100:.1f}%"
+    if value is None:
+        return "n/a"
+    text = f"{value * 100:.1f}%"
+    # Rounding must never turn a few errors into a perfect score.
+    return (
+        f"{floor(value * 10_000) / 100:.2f}%"
+        if text == "100.0%" and value < 1
+        else text
+    )
 
 
 def _share(part: int, whole: int) -> str:
@@ -22,11 +31,12 @@ def _share(part: int, whole: int) -> str:
 
 def _robustness_section(result: RobustnessResult) -> list[str]:
     lines = [
-        "## 8. Robustness Across Seeds",
+        "## 8. Unseen Batches",
         "",
-        f"{result.batches} further batches ({result.events:,} events), each with extra "
-        "breaks where every identifier agrees but the money does not. Ground truth "
-        "comes from the generator, as above.",
+        f"{result.batches} further batches ({result.events:,} events) from seeds never "
+        "used while the matching rules were written, each with extra breaks where every "
+        "identifier agrees but the money does not. Ground truth comes from the "
+        "generator, as above.",
         "",
         "| Metric | Result |",
         "|---|---|",
@@ -63,8 +73,8 @@ def generate_markdown_report(
     lines.append("## 1. Executive Summary")
     lines.append("")
     lines.append(
-        "ReconLoop closed one full finance-ops reconciliation loop on a held-out "
-        "labeled batch: ingestion of three heterogeneous sources, tiered matching, "
+        "ReconLoop closed one full finance-ops reconciliation loop on a labeled "
+        "synthetic batch: ingestion of three heterogeneous sources, tiered matching, "
         "and honest exception reporting — with every decision written to an "
         "append-only audit trail."
     )
@@ -76,7 +86,9 @@ def generate_markdown_report(
     lines.append("| Metric | Value |")
     lines.append("|---|---|")
     lines.append(f"| Batch size | {metrics.total_events} events |")
-    lines.append(f"| Processing time | {metrics.processing_time_ms:.1f} ms |")
+    lines.append(
+        f"| Processing time | {metrics.processing_time_ms:.1f} ms (median run) |"
+    )
     lines.append(f"| Throughput | {metrics.records_per_second:,.0f} events/sec |")
     lines.append("")
     lines.append("## 3. Match Rate Breakdown")
@@ -165,12 +177,13 @@ def generate_markdown_report(
     lines.append("## 7. Methodology")
     lines.append("")
     lines.append(
-        "Metrics are computed against a held-out labeled batch generated with "
-        "known ground truth (seeded, deliberately injected edge cases) — not "
-        "self-reported. Ground truth was fixed before the pipeline ever ran; "
-        "per-category accuracy and the exception list above are measured, not claimed. "
-        "The data is synthetic: these results show the engine handles the listed "
-        "failure modes, not how often each occurs in production."
+        "The generator records the right answer for every order as it creates the "
+        "batch, and the pipeline never reads those answers. An event counts as correct "
+        "only in its one expected bucket: a genuine break that merely reaches review is "
+        "an error. This batch was also used during development, so section 8, on unseen "
+        "batches, is the better guide to accuracy. The data is synthetic: these results "
+        "show the engine handles the listed failure modes, not how often each occurs in "
+        "production."
     )
     lines.append("")
     if robustness is not None:

@@ -212,6 +212,11 @@ def printable(value) -> str:
     return "".join(char for char in words if char.isprintable())
 
 
+def plain_ids(text: str) -> str:
+    """Drop the led_/stl_/bnk_ prefixes, which exist only inside ReconLoop."""
+    return re.sub(r"\b(?:led|stl|bnk_cr|bnk_dr)_(?=[\w#])", "", text)
+
+
 def visible(value, limit: int = _MAX_REASON_CHARS) -> str:
     """Text the model may see: short, printable, and not trying to steer it."""
     text = printable(value)

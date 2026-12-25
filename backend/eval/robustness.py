@@ -2,7 +2,8 @@
 
 One seed can flatter a matcher. This reruns the pipeline over many freshly generated
 batches that include breaks where the identifiers agree but the money does not, and
-pools the results.
+pools the results. Seeds from FIRST_UNSEEN_SEED on were never used while the matching
+rules were being written; keep it that way by debugging on lower ones.
 """
 
 from __future__ import annotations
@@ -10,8 +11,10 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import os
 import tempfile
-from dataclasses import dataclass, field
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass, field, fields
 from functools import lru_cache
 from pathlib import Path
 
@@ -19,6 +22,8 @@ from backend.eval.harness import evaluate_pipeline
 from backend.matching.pipeline import MatchingResult, run_matching_pipeline
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+FIRST_UNSEEN_SEED = 5000
+_SEEDS_PER_TASK = 10
 
 
 @dataclass
@@ -33,6 +38,16 @@ class RobustnessResult:
     caught: int = 0
     # label -> [events, correctly routed]
     per_category: dict[str, list[int]] = field(default_factory=dict)
+
+    def add(self, other: RobustnessResult) -> None:
+        for item in fields(self):
+            if item.name != "per_category":
+                total = getattr(self, item.name) + getattr(other, item.name)
+                setattr(self, item.name, total)
+        for label, (events, correct) in other.per_category.items():
+            totals = self.per_category.setdefault(label, [0, 0])
+            totals[0] += events
+            totals[1] += correct
 
     @property
     def missed_breaks(self) -> int:
@@ -59,6 +74,17 @@ def run_batch(directory: Path) -> MatchingResult:
         str(directory / "gateway_settlement.csv"),
         str(directory / "bank_statement.csv"),
     )
+
+
+def evaluate_unseen(batches: int) -> RobustnessResult:
+    """Pool many unseen batches, spread over the processor's cores."""
+    seeds = range(FIRST_UNSEEN_SEED, FIRST_UNSEEN_SEED + batches)
+    tasks = [seeds[i : i + _SEEDS_PER_TASK] for i in range(0, batches, _SEEDS_PER_TASK)]
+    pooled = RobustnessResult()
+    with ProcessPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+        for part in pool.map(evaluate_seeds, tasks):
+            pooled.add(part)
+    return pooled
 
 
 def evaluate_seeds(seeds: range, count: int = 60) -> RobustnessResult:

@@ -283,3 +283,20 @@ def test_the_latest_decision_on_each_item_of_a_run(client):
     repository.resolve(match_id, "approved", "", "a")
     assert repository.run_decisions(run_id)[match_id]["action"] == "approved"
     assert repository.run_decisions("another-run") == {}
+
+
+@pytest.mark.parametrize("client", [FakeSupabase(), None], ids=["supabase", "offline"])
+def test_causes_add_up_to_the_items(client, monkeypatch):
+    monkeypatch.setattr("backend.audit.repository._PAGE", 2)
+    repository = _repository(client)
+    records = [_record(f"led_{n}", root_cause="chargeback") for n in range(3)]
+    review = [_record("led_r", "needs_review")]
+    repository.save(
+        MatchingResult(exceptions=records, needs_review=review, stats=STATS)
+    )
+    page = repository.queue(limit=1)
+    assert page["causes"] == {
+        "exception": {"chargeback": 3},
+        "needs_review": {"unknown": 1},
+    }
+    assert (page["exception_items"], page["review_items"]) == (3, 1)
