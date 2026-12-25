@@ -25,7 +25,7 @@ from rapidfuzz import fuzz
 
 from backend.ingestion.canonical import CanonicalTransaction
 
-from .exact_matcher import sb_types_compatible, settlement_utr
+from .exact_matcher import pair_by_reference, sb_types_compatible, settlement_utr
 from .match_record import MatchRecord, build_match_record
 from .utils import amount_diff_paise, date_diff_days, extract_utr
 
@@ -70,7 +70,7 @@ def fuzzy_match_residuals(
     Weak or ambiguous references are still linked, but capped below the
     auto-match threshold so a human confirms them.
     """
-    bank_by_amount = sorted(unmatched_bank, key=lambda bank: bank.amount)
+    bank_by_amount = sorted(unmatched_bank, key=lambda b: (b.amount, b.txn_id))
     amounts = [bank.amount for bank in bank_by_amount]
 
     candidates: list[tuple[float, int, int, dict]] = []
@@ -115,7 +115,7 @@ def fuzzy_match_residuals(
     used_settlements: set[int] = set()
     used_bank: set[int] = set()
     for confidence, s_index, b_index, details in sorted(
-        candidates, key=lambda c: (-c[0], c[1], c[2])
+        candidates, key=lambda c: (-c[0], unmatched_settlements[c[1]].txn_id, c[2])
     ):
         if s_index in used_settlements or b_index in used_bank:
             continue
@@ -171,7 +171,7 @@ def match_bundled_payouts(
     unmatched_bank: list[CanonicalTransaction],
     amount_tolerance_paise: int = DEFAULT_BUNDLE_TOLERANCE_PAISE,
 ) -> tuple[list[MatchRecord], list[CanonicalTransaction], list[CanonicalTransaction]]:
-    available = list(unmatched_bank)
+    available = sorted(unmatched_bank, key=lambda bank: bank.txn_id)
     matches: list[MatchRecord] = []
     consumed_settlement_ids: set[str] = set()
 
@@ -278,57 +278,27 @@ def fuzzy_match_ledger_settlement(
     unmatched_settlements: list[CanonicalTransaction],
     date_window_days: int = DEFAULT_LS_DATE_WINDOW_DAYS,
 ) -> tuple[list[MatchRecord], list[CanonicalTransaction], list[CanonicalTransaction]]:
-    by_ref: dict[str, list[CanonicalTransaction]] = defaultdict(list)
-    for settlement in unmatched_settlements:
-        by_ref[settlement.reference].append(settlement)
-
-    matches: list[MatchRecord] = []
-    consumed_settlement_ids: set[str] = set()
-    remaining_ledger: list[CanonicalTransaction] = []
-
-    for led in unmatched_ledger:
-        found: CanonicalTransaction | None = None
-        details: dict | None = None
-        rule = ""
-        confidence = 0.0
-        for settlement in by_ref.get(led.reference, []):
-            if settlement.txn_id in consumed_settlement_ids:
-                continue
-            lag_days = (settlement.date - led.date).days
-            if settlement.txn_type == "chargeback":
-                continue
-            if not 0 <= lag_days <= date_window_days:
-                continue
-            if led.txn_type == "payment" and settlement.txn_type == "refund":
-                found = settlement
-                rule = LS_PARTIAL_REFUND_RULE
-                confidence = LS_PARTIAL_REFUND_CONFIDENCE
-                details = {
+    def fit(led: CanonicalTransaction, settlement: CanonicalTransaction) -> dict | None:
+        lag_days = (settlement.date - led.date).days
+        if settlement.txn_type == "chargeback" or not 0 <= lag_days <= date_window_days:
+            return None
+        if led.txn_type == "payment" and settlement.txn_type == "refund":
+            return {
+                "match_stage": "fuzzy",
+                "confidence_score": LS_PARTIAL_REFUND_CONFIDENCE,
+                "rule_or_model": LS_PARTIAL_REFUND_RULE,
+                "details": {
                     "type_mismatch": "ledger_payment_vs_settlement_refund",
                     "date_diff_days": lag_days,
-                }
-                break
-            if led.txn_type == settlement.txn_type:
-                found = settlement
-                rule = LS_DATE_WINDOW_RULE
-                confidence = LS_DATE_WINDOW_CONFIDENCE
-                details = {"date_diff_days": lag_days}
-                break
-        if found is not None:
-            consumed_settlement_ids.add(found.txn_id)
-            matches.append(
-                build_match_record(
-                    txn_ids=[led.txn_id, found.txn_id],
-                    match_stage="fuzzy",
-                    confidence_score=confidence,
-                    rule_or_model=rule,
-                    details=details,
-                )
-            )
-        else:
-            remaining_ledger.append(led)
+                },
+            }
+        if led.txn_type == settlement.txn_type:
+            return {
+                "match_stage": "fuzzy",
+                "confidence_score": LS_DATE_WINDOW_CONFIDENCE,
+                "rule_or_model": LS_DATE_WINDOW_RULE,
+                "details": {"date_diff_days": lag_days},
+            }
+        return None
 
-    remaining_settlements = [
-        s for s in unmatched_settlements if s.txn_id not in consumed_settlement_ids
-    ]
-    return matches, remaining_ledger, remaining_settlements
+    return pair_by_reference(unmatched_ledger, unmatched_settlements, fit)

@@ -1,8 +1,13 @@
 """End-to-end routing and diagnosis of individual breaks, from CSV to queue."""
 
+import random
+import re
+
 import pytest
 
+from backend.api.jobs import SAMPLES_DIR, SOURCE_FILENAMES, run_files
 from backend.matching.diagnosis import rule_based_explanation
+from backend.matching.events import best_status_by_order
 from backend.matching.pipeline import run_matching_pipeline
 
 UTR = "HDFCN20260702000000001"
@@ -106,7 +111,7 @@ def test_single_break(run, ledger, settlement, bank, bucket, cause):
     assert result.auto_matched == []
 
 
-def test_chargeback_points_at_its_settlement(run):
+def test_a_charged_back_order_is_one_item_with_its_reversal(run):
     result = run(
         order(),
         settled(
@@ -114,8 +119,9 @@ def test_chargeback_points_at_its_settlement(run):
         ),
         banked("0.00", "1000.00", text="CHARGEBACK REVERSAL"),
     )
-    assert _causes(result.exceptions) == _causes(result.needs_review) == ["chargeback"]
-    assert result.exceptions[0].details["related_txn_ids"] == ["stl_s1"]
+    (item,) = result.queue
+    assert (item.status, item.details["root_cause"]) == ("exception", "chargeback")
+    assert [txn_id[:4] for txn_id in item.txn_ids] == ["led_", "stl_", "bnk_"]
 
 
 def test_order_paid_out_twice(run):
@@ -182,3 +188,122 @@ def test_every_queue_item_explains_itself(run):
 def test_ingestion_reports_are_returned(run):
     result = run(order() + order("o2", amount="-1"), settled(), banked())
     assert result.ingestion[0]["rows_skipped"] == 1
+
+
+BUNDLE = settled("o1", "s1") + settled("o2", "s2")
+BUNDLE_CREDIT = banked("1945.72")
+
+
+def _statuses(result):
+    references = {
+        t.txn_id: t.reference for t in result.transactions if t.source == "ledger"
+    }
+    return best_status_by_order(result.records, references)
+
+
+def test_a_bundled_payment_without_an_order_is_not_hidden(run):
+    result = run(order("o1"), BUNDLE, BUNDLE_CREDIT)
+
+    (item,) = result.queue
+    assert item.txn_ids == ["stl_s2"]
+    assert item.details["root_cause"] == "missing_ledger_order"
+    assert item.details["exposure_paise"] == 97286
+    assert _statuses(result) == {"o1": "auto_matched"}
+
+
+def test_one_wrong_order_does_not_condemn_the_whole_bundle(run):
+    result = run(order("o1") + order("o2", amount="1500.00"), BUNDLE, BUNDLE_CREDIT)
+
+    (item,) = result.queue
+    assert item.txn_ids == ["led_o2", "stl_s2"]
+    assert item.details["root_cause"] == "gross_mismatch"
+    assert _statuses(result) == {"o1": "auto_matched", "o2": "exception"}
+
+
+def test_an_order_paid_twice_in_one_bundle_is_reported(run):
+    twice = settled("o1", "s1") + settled("o1", "s2")
+    result = run(order("o1"), twice, BUNDLE_CREDIT)
+    assert _causes(result.queue) == ["duplicate_settlement"]
+    assert _statuses(result) == {"o1": "auto_matched"}
+
+
+def test_the_ledger_copy_with_the_right_amount_is_matched(run):
+    copies = [order(amount="9000.00"), order(amount="1000.00")]
+    for ledger in (copies, copies[::-1]):
+        result = run("".join(ledger), settled(), banked())
+        assert result.stats["match_rate"] == 1.0
+        assert _causes(result.queue) == ["duplicate_ledger_entry"]
+        assert result.queue[0].details["exposure_paise"] == 900000
+
+
+def test_the_earlier_of_two_payments_is_the_match(run):
+    early, late = settled(sid="s9"), settled(sid="s1", day="03", utr=UTR[:-1] + "9")
+    credits = banked() + banked(day="03", utr=UTR[:-1] + "9")
+    for settlements in (early + late, late + early):
+        result = run(order(), settlements, credits)
+        assert "stl_s9" in result.auto_matched[0].txn_ids
+
+
+@pytest.mark.parametrize("status", ["failed", "Cancelled", "voided"])
+def test_no_money_is_expected_for_a_closed_order(run, status):
+    result = run(order(status=status))
+    assert result.queue == []
+    assert result.auto_matched[0].rule_or_model == "no_payment_due"
+
+
+def test_payment_for_a_cancelled_order_needs_review(run):
+    result = run(order(status="cancelled"), settled(), banked())
+    assert _causes(result.needs_review) == ["closed_order_paid"]
+    assert result.queue[0].details["exposure_paise"] == 97286
+
+
+def test_a_chargeback_after_a_normal_sale_stays_a_separate_item(run):
+    reversal = settled(
+        sid="s2",
+        net="-1000.00",
+        gross="-1000.00",
+        fee="0",
+        tax="0",
+        day="09",
+        utr=UTR[:-1] + "9",
+        status="chargeback",
+    )
+    debit = banked("0.00", "1000.00", "09", UTR[:-1] + "9", "CHARGEBACK")
+    result = run(order(), settled() + reversal, banked() + debit)
+    assert _statuses(result) == {"o1": "auto_matched"}
+    assert _causes(result.queue) == ["chargeback"]
+
+
+def test_queue_lists_exceptions_then_the_largest_amounts(run):
+    orders = (
+        order("small", "10.00", status="pending")
+        + order("large", "900.00", status="pending")
+        + order("lost", "5.00")
+    )
+    result = run(orders)
+    assert [r.txn_ids[0] for r in result.queue] == [
+        "led_lost",
+        "led_large",
+        "led_small",
+    ]
+
+
+def test_row_order_never_changes_the_outcome(tmp_path):
+    def outcome(directory):
+        result = run_files(directory)
+        return sorted((r.status, r.rule_or_model, r.txn_ids) for r in result.records)
+
+    for name in SOURCE_FILENAMES.values():
+        header, *rows = (SAMPLES_DIR / name).read_text(encoding="utf-8").splitlines()
+        shuffled = random.Random(7).sample(rows, len(rows))
+        (tmp_path / name).write_text("\n".join([header, *shuffled]), encoding="utf-8")
+
+    def without_copy_numbers(records):
+        return sorted(
+            (status, rule, sorted(re.sub(r"#\d+$", "", t) for t in ids))
+            for status, rule, ids in records
+        )
+
+    assert without_copy_numbers(outcome(tmp_path)) == without_copy_numbers(
+        outcome(SAMPLES_DIR)
+    )

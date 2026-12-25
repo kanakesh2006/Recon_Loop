@@ -16,15 +16,23 @@ from backend.config import env_decimal
 from backend.ingestion.canonical import CanonicalTransaction
 from backend.ingestion.common import to_paise
 
-from .match_record import MatchRecord
+from .fuzzy_matcher import BUNDLED_RULE
+from .match_record import MatchRecord, build_match_record
+from .utils import is_closed_order
 
 FindingCode = Literal[
-    "currency_mismatch", "gross_mismatch", "net_mismatch", "fee_overcharge"
+    "currency_mismatch",
+    "gross_mismatch",
+    "net_mismatch",
+    "fee_overcharge",
+    "closed_order_paid",
 ]
+# The money adds up; a person has to decide whether it should have moved.
+_REVIEW_ONLY = {"fee_overcharge", "closed_order_paid"}
 
 AMOUNT_TOLERANCE_PAISE = 200
 AMOUNT_BREAK_CONFIDENCE = 0.4  # below the review threshold: an exception
-FEE_OVERCHARGE_CONFIDENCE = 0.7  # the money adds up, but the rate needs a human
+REVIEW_CONFIDENCE = 0.7
 
 
 @dataclass(frozen=True)
@@ -60,13 +68,13 @@ class AmountFinding:
     @property
     def variance_paise(self) -> int:
         """Positive when the merchant is out of pocket."""
-        if self.code == "fee_overcharge":
+        if self.code in _REVIEW_ONLY:
             return self.actual_paise - self.expected_paise
         return self.expected_paise - self.actual_paise
 
     @property
     def is_break(self) -> bool:
-        return self.code != "fee_overcharge"
+        return self.code not in _REVIEW_ONLY
 
     def to_dict(self) -> dict:
         return {
@@ -122,6 +130,8 @@ def check_amounts(
 
     if fee + tax - due_total > tolerance:
         return finding("fee_overcharge", due_total, fee + tax), info
+    if is_closed_order(ledger):
+        return finding("closed_order_paid", Decimal(0), settlement.amount), info
     return None, info
 
 
@@ -130,27 +140,61 @@ def reconcile_amounts(
     transactions: dict[str, CanonicalTransaction],
     schedule: FeeSchedule | None = None,
 ) -> None:
-    """Downgrade, in place, every record whose ledger and settlement disagree."""
+    """Downgrade, in place, every record whose ledger and settlement disagree.
+
+    A bad order inside a bundled payout becomes its own record (appended to `records`),
+    so it does not drag the correct orders paid with it into the review queue.
+    """
     schedule = schedule or FeeSchedule.from_env()
-    for record in records:
-        txns = [transactions[txn_id] for txn_id in record.txn_ids]
-        ledger_by_ref = {t.reference: t for t in txns if t.source == "ledger"}
-        findings: list[AmountFinding] = []
-        for settlement in (t for t in txns if t.source == "settlement"):
-            ledger = ledger_by_ref.get(settlement.reference)
-            if ledger is None:
-                continue
+    for record in list(records):
+        problems: list[tuple[list[str], AmountFinding]] = []
+        pairs = _pairs([transactions[txn_id] for txn_id in record.txn_ids])
+        for ledger, settlement in pairs:
             finding, info = check_amounts(ledger, settlement, schedule)
             for key, value in info.items():
                 record.details.setdefault(key, value)
             if finding is not None:
-                findings.append(finding)
-        if not findings:
+                problems.append(([ledger.txn_id, settlement.txn_id], finding))
+        if not problems:
+            continue
+        if BUNDLED_RULE not in record.rule_or_model or len(problems) == len(pairs):
+            _downgrade(record, [finding for _, finding in problems])
             continue
 
-        worst = max(findings, key=lambda f: (f.is_break, abs(f.variance_paise)))
-        cap = AMOUNT_BREAK_CONFIDENCE if worst.is_break else FEE_OVERCHARGE_CONFIDENCE
-        record.confidence_score = min(record.confidence_score, cap)
-        record.details["match_rule"] = record.rule_or_model
-        record.details["amount_findings"] = [f.to_dict() for f in findings]
-        record.rule_or_model = worst.code
+        bank_ids = [t for t in record.txn_ids if t.startswith("bnk_")]
+        for pair_ids, finding in problems:
+            record.txn_ids = [t for t in record.txn_ids if t not in pair_ids]
+            split = build_match_record(
+                txn_ids=pair_ids,
+                match_stage=record.match_stage,
+                confidence_score=record.confidence_score,
+                rule_or_model=record.rule_or_model,
+                details={"utr": record.details.get("utr"), "paid_within": bank_ids},
+            )
+            _downgrade(split, [finding])
+            records.append(split)
+
+
+def _pairs(
+    txns: list[CanonicalTransaction],
+) -> list[tuple[CanonicalTransaction, CanonicalTransaction]]:
+    """Each settlement with the ledger row for its order, one to one."""
+    orders = [t for t in txns if t.source == "ledger"]
+    pairs = []
+    for settlement in (t for t in txns if t.source == "settlement"):
+        gross = to_paise(settlement.raw_record.get("gross_amount")) or settlement.amount
+        candidates = [t for t in orders if t.reference == settlement.reference]
+        if candidates:
+            ledger = min(candidates, key=lambda t: abs(t.amount - abs(gross)))
+            orders.remove(ledger)
+            pairs.append((ledger, settlement))
+    return pairs
+
+
+def _downgrade(record: MatchRecord, findings: list[AmountFinding]) -> None:
+    worst = max(findings, key=lambda f: (f.is_break, abs(f.variance_paise)))
+    cap = AMOUNT_BREAK_CONFIDENCE if worst.is_break else REVIEW_CONFIDENCE
+    record.confidence_score = min(record.confidence_score, cap)
+    record.details["match_rule"] = record.rule_or_model
+    record.details["amount_findings"] = [f.to_dict() for f in findings]
+    record.rule_or_model = worst.code

@@ -27,7 +27,7 @@ What the merchant's own system thinks happened.
 | `currency` | string | `INR` | Always `INR` in generated data |
 | `order_date` | date | `2026-07-14` | `YYYY-MM-DD`; ingestor also accepts `DD/MM/YYYY` |
 | `payment_method` | string | `UPI` | One of `UPI`, `card`, `netbanking`, `wallet` |
-| `status` | string | `completed` | One of `completed`, `pending`, `refund`, `chargeback`. Drives `txn_type` inference. |
+| `status` | string | `completed` | One of `completed`, `pending`, `refund`, `chargeback` (drives `txn_type` inference), or a closed status such as `failed` or `cancelled`: no payment is expected, and one that arrives is flagged. |
 | `notes` | string | `regular sale` | Free text; edge cases annotate here |
 
 ## 2. Gateway Settlement — `gateway_settlement.csv`

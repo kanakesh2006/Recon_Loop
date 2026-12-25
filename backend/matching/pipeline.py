@@ -1,8 +1,8 @@
 """Matching pipeline orchestrator.
 
 Sequence: ingest -> LS exact -> SB exact (all settlements) -> bundled ->
-SB fuzzy -> UTR breaks -> LS fuzzy -> assemble -> reconcile amounts -> route ->
-diagnose -> stats. Assembly runs once after all settlement-side matching so each
+SB fuzzy -> UTR breaks -> LS fuzzy -> assemble -> reconcile amounts -> attach
+chargebacks -> route -> diagnose -> stats. Assembly runs once after all settlement-side matching so each
 event chain becomes exactly one record.
 """
 
@@ -31,7 +31,7 @@ from .fuzzy_matcher import (
     match_utr_breaks,
 )
 from .match_record import MatchRecord
-from .three_way import assemble_three_way_matches
+from .three_way import assemble_three_way_matches, attach_reversals
 
 
 class MatchingResult(BaseModel):
@@ -48,7 +48,7 @@ class MatchingResult(BaseModel):
 
     @property
     def queue(self) -> list[MatchRecord]:
-        """Records a human still has to look at, exceptions first."""
+        """Records a human still has to look at: exceptions, then largest amounts."""
         return self.exceptions + self.needs_review
 
 
@@ -85,7 +85,9 @@ def run_matching_pipeline(
     assembled = assemble_three_way_matches(
         ls_matches + ls_fuzzy, sb_exact + bundled + sb_fuzzy + sb_breaks
     )
-    reconcile_amounts(assembled, {txn.txn_id: txn for txn in transactions})
+    by_id = {txn.txn_id: txn for txn in transactions}
+    reconcile_amounts(assembled, by_id)
+    open_ledger, assembled = attach_reversals(open_ledger, assembled, by_id)
 
     claimed = {txn_id for record in assembled for txn_id in record.txn_ids}
     auto_matched, needs_review, exceptions = route_matches(
@@ -93,10 +95,13 @@ def run_matching_pipeline(
         open_ledger,
         [s for s in settlements if s.txn_id not in claimed],
         [b for b in bank_txns if b.txn_id not in claimed],
+        linked_orders={t.reference for t in ledger if t.txn_id in claimed},
     )
     diagnoser = Diagnoser(transactions)
-    for record in needs_review + exceptions:
-        diagnoser.annotate(record)
+    for bucket in (needs_review, exceptions):
+        for record in bucket:
+            diagnoser.annotate(record)
+        bucket.sort(key=lambda r: (-r.details["exposure_paise"], r.txn_ids))
 
     result = MatchingResult(
         auto_matched=auto_matched,

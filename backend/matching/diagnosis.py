@@ -16,6 +16,7 @@ from backend.ingestion.canonical import CanonicalTransaction
 from .exact_matcher import settlement_utr
 from .fuzzy_matcher import UTR_AMOUNT_BREAK_RULE, UTR_DATE_GAP_RULE
 from .match_record import MatchRecord
+from .three_way import REVERSAL_RULE
 from .utils import rupees
 
 FEES = "fee_schedule.md"
@@ -60,6 +61,10 @@ _PLAYBOOK: dict[str, tuple[str, str]] = {
         "Check the contracted rate for this payment method and claim a fee "
         "correction if it does not apply.",
         FEES,
+    ),
+    "closed_order_paid": (
+        "Reopen the order if the sale went ahead, or refund the customer if it did not.",
+        MISMATCHES,
     ),
     "bank_amount_mismatch": (
         "Ask the bank or gateway for the payout breakup behind this UTR.",
@@ -154,10 +159,12 @@ class Diagnoser:
                 "away from the settlement",
                 int(bank[0].amount),
             )
+        if record.rule_or_model == REVERSAL_RULE:
+            return self._charged_back(ledger[0], settlements[0], bank)
         if ledger and not settlements:
             return self._ledger_only(record, ledger[0])
         if settlements and not ledger:
-            return self._no_ledger(settlements, bank)
+            return self._no_ledger(record, settlements, bank)
         if bank and not settlements:
             entry = bank[0]
             return Diagnosis(
@@ -201,6 +208,10 @@ class Diagnoser:
                 f"fees and tax on order {order} are {actual} against {expected} on "
                 f"the standard schedule, {gap} too much"
             ),
+            "closed_order_paid": (
+                f"order {order} is marked failed or cancelled in the ledger, but "
+                f"{actual} was settled for it"
+            ),
         }[worst["code"]]
         return Diagnosis(
             worst["code"], reason, sum(abs(f["variance_paise"]) for f in findings)
@@ -220,6 +231,20 @@ class Diagnoser:
             abs(settled - banked),
         )
 
+    @staticmethod
+    def _charged_back(
+        order: CanonicalTransaction,
+        reversal: CanonicalTransaction,
+        bank: list[CanonicalTransaction],
+    ) -> Diagnosis:
+        where = "and debited by the bank" if bank else "with no bank debit yet"
+        return Diagnosis(
+            "chargeback",
+            f"order of {rupees(order.amount)} was reversed by a chargeback of "
+            f"{rupees(reversal.amount)} on {reversal.date} {where}",
+            int(order.amount),
+        )
+
     def _ledger_only(
         self, record: MatchRecord, order: CanonicalTransaction
     ) -> Diagnosis:
@@ -231,7 +256,7 @@ class Diagnoser:
                 "not been settled yet",
                 amount,
             )
-        if order.is_duplicate:
+        if record.rule_or_model == "possible_duplicate":
             return Diagnosis(
                 "duplicate_ledger_entry",
                 f"order {order.reference} appears more than once in the ledger; this "
@@ -240,15 +265,6 @@ class Diagnoser:
             )
         related = self.settlements.get(order.reference, [])
         related_ids = tuple(s.txn_id for s in related)
-        reversal = next((s for s in related if s.txn_type == "chargeback"), None)
-        if reversal is not None:
-            return Diagnosis(
-                "chargeback",
-                f"order of {rupees(amount)} was reversed by a chargeback of "
-                f"{rupees(reversal.amount)} on {reversal.date}",
-                amount,
-                related_ids,
-            )
         if related:
             other = related[0]
             return Diagnosis(
@@ -266,8 +282,12 @@ class Diagnoser:
         )
 
     def _no_ledger(
-        self, settlements: list[CanonicalTransaction], bank: list[CanonicalTransaction]
+        self,
+        record: MatchRecord,
+        settlements: list[CanonicalTransaction],
+        bank: list[CanonicalTransaction],
     ) -> Diagnosis:
+        paid_within = tuple(record.details.get("paid_within") or ())
         first = settlements[0]
         total = int(sum(s.amount for s in settlements))
         if all(s.txn_type == "chargeback" for s in settlements):
@@ -291,7 +311,7 @@ class Diagnoser:
                     f"order {known[0].reference} has more than one settlement; this "
                     f"one is for {rupees(known[0].amount)}",
                     total,
-                    siblings,
+                    siblings + paid_within,
                 )
             return Diagnosis(
                 "settlement_rejected",
@@ -299,12 +319,14 @@ class Diagnoser:
                 f"dated {first.date}) does not fit order {known[0].reference}",
                 total,
             )
-        if bank:
+        if bank or paid_within:
+            how = "inside a bundled payout " if paid_within else ""
             return Diagnosis(
                 "missing_ledger_order",
-                f"{rupees(total)} was settled and banked for order "
+                f"{rupees(total)} was settled and banked {how}for order "
                 f'"{first.reference}", which is not in the ledger',
                 total,
+                paid_within,
             )
         return Diagnosis(
             "unidentified_settlement",

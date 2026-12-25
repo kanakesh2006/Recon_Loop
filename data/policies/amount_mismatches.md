@@ -14,6 +14,10 @@ The gateway captured a different gross amount from the ledger. Typical causes ar
 
 The bank entry carries the settlement's UTR but a different amount. Check for bank charges deducted from the credit, or for a settlement in the same payout that is missing from the file.
 
+## Payment for a closed order (closed_order_paid)
+
+The ledger marks the order failed or cancelled, yet the gateway settled money for it. Reopen the order if the sale went ahead; otherwise refund the customer. A failed or cancelled order with no payment needs no action.
+
 ## Duplicate entries
 
 - **duplicate_ledger_entry:** the same order_id was entered twice. One copy matches; void the other if it is the same sale.
@@ -21,5 +25,5 @@ The bank entry carries the settlement's UTR but a different amount. Check for ba
 
 ## Entries with no counterpart
 
-- **missing_ledger_order:** money was settled and banked for an order the ledger does not have. Add the order, or refund the customer if there was no sale.
+- **missing_ledger_order:** money was settled and banked for an order the ledger does not have, on its own or inside a bundled payout. Add the order, or refund the customer if there was no sale.
 - **unidentified_settlement / unidentified_bank_entry:** nothing else in the batch refers to this entry. Identify it from the narration or the gateway dashboard before booking it.

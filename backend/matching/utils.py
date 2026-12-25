@@ -6,6 +6,8 @@ import re
 from datetime import date
 from decimal import Decimal
 
+from backend.ingestion.canonical import CanonicalTransaction
+
 _UTR_TOKEN = re.compile(r"[A-Za-z0-9]{12,30}")
 
 
@@ -26,6 +28,23 @@ def extract_utr(bank_reference: str) -> str | None:
     if tokens:
         return max(tokens, key=lambda token: sum(map(str.isdigit, token)))
     return value
+
+
+# Ledger statuses that mean no money is due.
+_CLOSED_STATUSES = {
+    "cancelled",
+    "canceled",
+    "declined",
+    "expired",
+    "failed",
+    "void",
+    "voided",
+}
+
+
+def is_closed_order(order: CanonicalTransaction) -> bool:
+    status = str(order.raw_record.get("status") or "").strip().lower()
+    return status in _CLOSED_STATUSES
 
 
 def amount_diff_paise(a: Decimal, b: Decimal) -> Decimal:

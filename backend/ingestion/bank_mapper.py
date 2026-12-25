@@ -1,7 +1,7 @@
 """Ingestor for bank_statement.csv -> CanonicalTransaction list.
 
 Credits become payments; debits get a txn_type inferred from keywords in the
-description (refund / chargeback, else adjustment). Exactly one canonical row per
+description or reference (refund / chargeback, else adjustment). Exactly one canonical row per
 bank row — a bundled payout credit ingests as a single row with the summed amount.
 """
 
@@ -15,8 +15,8 @@ from .common import IngestionReport, UniqueIds, parse_date, read_source, to_pais
 _ZERO = Decimal("0")
 
 
-def infer_debit_type(description: str | None) -> TxnType:
-    value = (description or "").lower()
+def infer_debit_type(narration: str | None) -> TxnType:
+    value = (narration or "").lower()
     if "chargeback" in value or "reversal" in value:
         return "chargeback"
     if "refund" in value:
@@ -70,7 +70,11 @@ def ingest_bank(
                 date=txn_date,
                 reference=reference_no,
                 counterparty=description,
-                txn_type=infer_debit_type(description) if is_debit else "payment",
+                txn_type=(
+                    infer_debit_type(f"{description} {reference_no}")
+                    if is_debit
+                    else "payment"
+                ),
                 direction="debit" if is_debit else "credit",
                 is_duplicate=is_duplicate,
                 raw_record=row,
