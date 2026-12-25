@@ -483,3 +483,5 @@ Congratulations on a flawless collaboration!
 - AI explanations are labelled as such.
 
 **Speed** is quoted as a range. The same sample measured 2,977, 5,552 and 7,524 orders per second within a few hours, depending on what else the laptop was doing.
+
+**`run_dev.py` stopped the whole app whenever a backend file was saved on Windows (fixed).** Uvicorn restarts there by sending Ctrl+C to every program in the terminal, and the script took it as the user quitting. Checked in a real terminal: three saves reload and keep running, and one Ctrl+C stops both servers.
