@@ -2,15 +2,19 @@
 
 Re-routes every assembled match by confidence threshold, then converts all
 residual transactions into unmatched MatchRecords. Pending orders and
-duplicate ledger entries land in needs_review (they are not breaks); anything
-else unresolved is an honest exception.
+duplicate ledger entries land in needs_review (they are not breaks). A failed or
+cancelled order that no money arrived for is settled as it stands. Anything else
+unresolved is an honest exception.
 """
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 from backend.ingestion.canonical import CanonicalTransaction
 
 from .match_record import MatchRecord, build_match_record
+from .utils import is_closed_order
 
 DEFAULT_AUTO_THRESHOLD = 0.85
 DEFAULT_REVIEW_THRESHOLD = 0.50
@@ -23,7 +27,9 @@ def route_matches(
     unmatched_bank: list[CanonicalTransaction],
     auto_threshold: float = DEFAULT_AUTO_THRESHOLD,
     review_threshold: float = DEFAULT_REVIEW_THRESHOLD,
+    linked_orders: Collection[str] = (),
 ) -> tuple[list[MatchRecord], list[MatchRecord], list[MatchRecord]]:
+    """`linked_orders` are order ids another ledger row already accounts for."""
     auto_matched: list[MatchRecord] = []
     needs_review: list[MatchRecord] = []
     exceptions: list[MatchRecord] = []
@@ -52,7 +58,17 @@ def route_matches(
                     details={"reason": "order not settled yet"},
                 )
             )
-        elif "#" in led.txn_id:
+        elif is_closed_order(led):
+            auto_matched.append(
+                build_match_record(
+                    txn_ids=[led.txn_id],
+                    match_stage="exact",
+                    confidence_score=1.0,
+                    rule_or_model="no_payment_due",
+                    details={"reason": f"order is {raw_status} and no money arrived"},
+                )
+            )
+        elif led.is_duplicate or led.reference in linked_orders:
             needs_review.append(
                 build_match_record(
                     txn_ids=[led.txn_id],

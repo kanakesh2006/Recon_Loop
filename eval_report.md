@@ -1,10 +1,10 @@
 # ReconLoop — Evaluation Report
 
-**Generated:** 2026-08-24 22:02:37 &nbsp;|&nbsp; **Seed:** 42 &nbsp;|&nbsp; **Batch:** 86 labeled events
+**Generated:** 2026-12-25 19:42:45 &nbsp;|&nbsp; **Seed:** 42 &nbsp;|&nbsp; **Batch:** 86 labeled events
 
 ## 1. Executive Summary
 
-ReconLoop closed one full finance-ops reconciliation loop on a held-out labeled batch: ingestion of three heterogeneous sources, tiered matching, and honest exception reporting — with every decision written to an immutable audit trail.
+This report scores ReconLoop on a labeled synthetic batch: it reads three differently formatted sources, matches them in tiers, and lists everything it could not settle.
 
 **Overall auto-match rate: 94.2%**
 
@@ -13,8 +13,10 @@ ReconLoop closed one full finance-ops reconciliation loop on a held-out labeled 
 | Metric | Value |
 |---|---|
 | Batch size | 86 events |
-| Processing time | 7.8 ms |
-| Throughput | 11,054 events/sec |
+| Processing time | 15.5 ms (median run) |
+| Throughput | 5,552 events/sec |
+
+Measured on one machine. Speed changes with the hardware and with what else it is running; the accuracy figures below do not.
 
 ## 3. Match Rate Breakdown
 
@@ -43,15 +45,63 @@ ReconLoop closed one full finance-ops reconciliation loop on a held-out labeled 
 
 **100.0%** of events (86/86) landed in the pipeline bucket expected by the ground truth.
 
+| Metric | Value | What it answers |
+|---|---|---|
+| Exception precision | 100.0% | Of the events flagged as exceptions, how many were genuine breaks? |
+| Exception recall | 100.0% | Of the genuine breaks, how many were flagged? |
+| Link accuracy | 100.0% | Of the auto-matches, how many joined exactly the true settlement and bank rows? |
+
 ## 6. Honest Exception List
 
-Every record the system could not resolve, with the rule that fired and the stated reason. Shown, not hidden.
+Every record the system did not settle by itself, with the rule that fired and the stated reason. Shown, not hidden.
 
-1. `led_order_ad3wrdhw9re2q6` — rule `no_match_found` — reason: no settlement or bank counterpart resolved
-   Explanation: The **no_match_found** exception is raised when a ledger order cannot be paired with either a settlement record or a bank‑statement entry; the matcher reports “no settlement or bank counterpart resolved.” According to the reconciliation policy, this situation occurs for orders that have been **charged‑back** – the settlement feed contains a negative “chargeback” entry that matches the bank debit, but the original ledger order remains unmatched by design (see *chargeback_policy.md*). Because the ledger order `led_order_ad3wrdhw9re2q6` could not be retrieved, we cannot confirm whether a chargeback or another missing counterpart is the cause, but the policy indicates that such unmatched ledger rows are intentional breaks that require manual review. **Resolution:** verify the order in the gateway’s dispute dashboard, record a corresponding chargeback entry in the internal ledger, and await any compensating credit if the dispute is resolved in your favor. *Sources:* chargeback policy explaining unmatched ledger orders and the “no settlement or bank counterpart resolved” matcher reason.
-2. `led_order_3pt5r5rc6zs62y` — rule `no_match_found` — reason: no settlement or bank counterpart resolved
-   Explanation: The “no_match_found” break was raised because the ledger order **led_order_3pt5r5rc6zs62y** has no corresponding settlement or bank‑statement entry, which the reconciliation engine flags when it cannot resolve a counterpart 【chargeback_policy.md†L1-L4】. According to the settlement‑delay policy, payouts can be bundled and may take **up to 30 days** before the individual order appears in the bank feed, so the missing match is most likely a timing issue rather than an error 【settlement_delays.md†L1-L7】. **Resolution:** monitor the bank statement for the next 30 days; once the settlement batch containing this order posts, the match will be created automatically. (The specific transaction record could not be retrieved, so the explanation relies on the policy documents.)
+### Exceptions (2)
+
+1. `led_order_3pt5r5rc6zs62y, stl_setl_p9p9w4j66cnolj, bnk_dr_REV/HDFCN20260713145822897/CHARGEBACK` — rule `chargeback_reversal` — reason: order of ₹1,603.00 was reversed by a chargeback of ₹1,603.00 on 2026-07-13 and debited by the bank; these files hold no settlement of the original payment
+   AI explanation: The exception was raised because the original ₹1,603.00 order (ledger credit) was later fully reversed by a chargeback, which appears as a negative settlement entry and a matching bank debit (UTR REV/.../CHARGEBACK) with no settlement of the original payment, matching the “chargeback” pattern described in the chargeback policy (chargeback_policy.md). Since the ledger still shows the order as completed while the settlement feed only contains the reversal, ReconLoop flags it as an exception. Resolve it by confirming the dispute in the gateway dashboard and recording a chargeback entry against the order in the ledger, as suggested in both the rule details and policy (order_3pt5r5rc6zs62y).
+2. `led_order_ad3wrdhw9re2q6, stl_setl_qjqijc1ydmt8vt, bnk_dr_REV/HDFCN20260805300341906/CHARGEBACK` — rule `chargeback_reversal` — reason: order of ₹1,373.00 was reversed by a chargeback of ₹1,373.00 on 2026-08-05 and debited by the bank; these files hold no settlement of the original payment
+   AI explanation: The exception was raised because the original ₹1,373.00 order was fully reversed by a charge‑back on 2026‑08‑05, which appears as a negative settlement entry and a matching bank debit (see the ledger row order_ad3wrdhw9re2q6 and the chargeback policy that defines such reversals as intentional breaks [chargeback_policy.md] [order_ad3wrdhw9re2q6]). Since no settlement of the original payment exists, ReconLoop flags it for manual handling. Resolve it by confirming the dispute in the gateway dashboard and recording a chargeback entry against the order in the ledger, as recommended in the policy.
+
+### Waiting for review (5)
+
+This can exceed the review count in section 3, which counts orders: an extra copy of a matched order is listed here as its own item.
+
+1. `led_order_zpxvpbl9ot7txk` — rule `pending_order` — reason: the ledger still marks this order of ₹99,943.00 from 2026-07-02 as pending, and no settlement for it has arrived
+2. `led_order_g5dzx5qjicjdan` — rule `pending_order` — reason: the ledger still marks this order of ₹79,266.50 from 2026-07-12 as pending, and no settlement for it has arrived
+3. `led_order_eybisbo551ldqn#2` — rule `possible_duplicate` — reason: order order_eybisbo551ldqn appears more than once in the ledger; this copy of ₹56,795.00 has no settlement of its own
+4. `led_order_dr5xyfc4kl8cgn` — rule `pending_order` — reason: the ledger still marks this order of ₹22,925.99 from 2026-07-20 as pending, and no settlement for it has arrived
+5. `led_order_1b3jczucqmrunj#2` — rule `possible_duplicate` — reason: order order_1b3jczucqmrunj appears more than once in the ledger; this copy of ₹4,662.99 has no settlement of its own
 
 ## 7. Methodology
 
-Metrics are computed against a held-out labeled batch generated with known ground truth (seeded, deliberately injected edge cases) — not self-reported. Ground truth was fixed before the pipeline ever ran; per-category accuracy and the exception list above are measured, not claimed.
+The generator records the right answer for every order as it creates the batch, and the pipeline never reads those answers. An event counts as correct only in its one expected bucket: a genuine break that merely reaches review is an error. This batch was also used during development, so section 8, on unseen batches, is the better guide to accuracy. The data is synthetic: these results show the engine handles the listed failure modes, not how often each occurs in production.
+
+## 8. Unseen Batches
+
+200 further batches (21,200 events) from seeds never used while the matching rules were written. Each adds harder cases: short settlements, changed order amounts, overcharged fees, bank credits that are short, missing or rounded, and same-price orders whose bank references are both mistyped. Ground truth comes from the generator, as above.
+
+| Metric | Result |
+|---|---|
+| Routed to the expected bucket | 99.98% (21,197/21,200) |
+| Auto-matches linked to the true rows | 100.0% (17,597/17,597) |
+| Genuine breaks caught | 100.0% (1,800/1,800) |
+| False alarms among exceptions | 0 of 1,800 |
+
+| Category | Events | Routed as expected |
+|---|---|---|
+| bank_rounding | 600 | 100.0% |
+| bank_short_credit | 400 | 100.0% |
+| bundled_match | 1200 | 100.0% |
+| chargeback | 400 | 100.0% |
+| clean_match | 12000 | 100.0% |
+| date_drift | 600 | 100.0% |
+| duplicate_id | 400 | 100.0% |
+| fee_overcharge | 600 | 100.0% |
+| gross_mismatch | 400 | 100.0% |
+| missing_bank_credit | 600 | 100.0% |
+| partial_refund | 600 | 100.0% |
+| pending | 600 | 100.0% |
+| ref_typo | 600 | 100.0% |
+| rounding_diff | 800 | 100.0% |
+| same_price_typos | 800 | 99.6% |
+| short_settlement | 600 | 100.0% |

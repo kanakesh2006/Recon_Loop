@@ -348,3 +348,140 @@ Congratulations on a flawless collaboration!
 2. **FakeQuery & Test Fixes:** Resolved edge-cases in the backend mock data stores where the newly introduced `in_` filter logic caused 502 Bad Gateways in the test suite. Re-aligned all `ExceptionExplainer` test assertions to properly expect the new graceful degradation tuple structure `(Explanation, Confidence)`.
 3. **End-to-End Build Polish:** Verified that both the Vite frontend and FastAPI backend start successfully with zero startup crashes or trace telemetry failures.
 4. **MVP Ready:** ReconLoop is now perfectly stable, dynamically responsive to file uploads, rate-limit resilient, beautifully styled, and fully feature-complete for the hackathon presentation. Good luck!
+
+---
+
+## [2026-12-25 01:25] — End-to-end audit, fixes and hardening (branch `audit/hardening`)
+
+**Claude:** Audited the whole project, then fixed, refactored and extended it. 241 tests pass (was 121), and the frontend builds again.
+
+**Critical fixes**
+1. **Money was never compared.** An order of ₹10,000 settled at ₹100 auto-matched at confidence 1.0, because matching IDs were enough. Order amount, fee, GST and bank credit are now reconciled (`backend/matching/amounts.py`).
+2. **Frontend and Docker builds failed** on an unused function in `FileUpload.tsx`; clean installs failed because `python-multipart` was missing from `requirements.txt`.
+3. **Uploads failed silently.** A BOM gave 0 events, wrong columns "succeeded" with 0 events, and a negative amount crashed. Now handled or rejected with a reason (`backend/ingestion/common.py`).
+4. **The server froze during LLM calls**, including the progress stream. Jobs now run in a worker thread.
+5. **The copilot answered from the sample data** after a user uploaded their own files. The agents now use the active batch.
+6. **The queue mixed open items from every past run**, and failed audit writes were ignored. The queue covers the latest run, and unsaved runs are labelled in the UI.
+
+**Refactoring**
+- `backend/api/main.py` (484 lines) split into routes, jobs, schemas and dependencies.
+- One ingestion path, one LLM retry policy and one rate limiter instead of copies.
+- Frontend: typed API client, theme tokens (dark mode never worked before), single-purpose components.
+
+**New**
+- Root cause, amount at stake and suggested action for every open item, with or without an LLM.
+- Resolve workflow backed by an append-only `resolution_log`; database triggers now reject edits to history.
+- Exception precision/recall, link accuracy and 25 stress batches in `eval_report.md`.
+- Keyword policy search when embeddings are unavailable. Before, a refused embedding request silently removed policy grounding.
+- Drag-and-drop upload (documented before, but missing), sample-data run, queue filters.
+
+**Corrected claims:** "immutable" is now "append-only" and actually enforced; throughput is ~3,700/sec on 86 events and ~8,600/sec at 10,000 (was "~10,000/sec"); LangSmith tracing is opt-in because it sends transaction data; the landing page no longer says Pinecone does the fuzzy matching.
+
+**Not verified:** Docker images were not built (daemon not running), and no run was saved to a live Supabase project. `docs/schema.sql` was tested on PGlite instead, both fresh and as an upgrade.
+
+---
+
+## [2026-12-25 11:55] — Security review, dead code and learning from decisions
+
+**Claude:** Reviewed the branch for security, with independent checks of each finding. Backend: 264 tests. Frontend: 18 tests, its first.
+
+**Security**
+1. **Planted images in copilot answers (fixed).** Text hidden in an uploaded CSV could have made the model emit an image whose URL carried transaction data, which the browser would fetch. Images and links in answers are no longer rendered, and production builds have a Content-Security-Policy.
+2. **Forged reviewer decisions and open access to uploaded rows (fixed when `ACCESS_TOKEN` is set).** Every `/api` route can now require a shared token. Docker ports are published on localhost only. Names are still self-declared.
+3. Writes from other websites are refused, chat ids use cryptographic randomness, and questions without a session id are never remembered.
+4. Updated Vite and source-map-js (one critical and one high advisory). `orjson`, used only by the Pinecone client, has advisories without a fixed release yet.
+
+**Fixed:** the results page crashed on any upload with a skipped row, because the API returned objects where the page expected text. Added an error boundary.
+
+**New:** items show what reviewers usually decided for the same root cause; the choice is preselected and the agents can use it. `docs/schema.sql` gained `resolution_log.root_cause`; re-running the file upgrades an existing database. Decisions that miss the audit log are now labelled.
+
+**Removed:** unused Vite template images, its favicon (replaced with ours) and two hooks only tests used.
+
+**CI:** GitHub Actions now runs both test suites, lint, the build, the schema on Postgres and the Docker stack.
+
+---
+
+## [2026-12-25 13:11] — Pinecone embeddings and Supabase key changes
+
+**Claude:** Backend: 271 tests.
+
+1. **Embeddings moved from Hugging Face to Pinecone Inference** (`llama-text-embed-v2`, 768-d, same index, free plan). `HUGGING_FACE_API_KEY` and the `huggingface-hub` package are no longer used. Reseed with `python backend/agents/vector_store.py data/policies`; vectors live in a new namespace named after the model.
+2. **Schema grants access explicitly.** Since 30 October 2026 Supabase's API cannot see newly created tables without a grant, so saving decisions would have failed.
+3. **Use the Supabase secret key.** The legacy `anon` and `service_role` keys retire in early 2027. A public key in `SUPABASE_KEY` now produces a clear message; reads used to come back empty.
+
+---
+
+## [2026-12-25 14:35] — Matching count mismatch, wrong auto-matches and copilot safety
+
+**Claude:** Backend: 379 tests. Frontend: 21 tests. The live copilot was attacked with planted text and trick questions.
+
+**Reported issues**
+1. **Cards and list disagreed.** Cards counted orders, the list counted records, and each chargeback was listed twice. Both now count items; the sample shows 2 exceptions and 5 reviews in both places. The number of unmatched orders is a separate line on each card.
+2. **The copilot answered before any upload** because it silently loaded the sample files. It now follows the dashboard's run, including after a restart, and says so when there is none.
+3. **"First few errors" did not match the screen.** The copilot and the dashboard now use one order: exceptions first, then the largest amounts.
+4. **The "not in the audit log" banner gave no reason.** It now states the cause, and a saved run is no longer called unsaved while Supabase is briefly unreachable. Lookups and connections that fail are retried.
+
+**Matching engine**
+- A payment for an order missing from the ledger, or an order paid twice, was auto-matched when it sat inside a bundled payout. Each is now its own review item.
+- One wrong order in a bundle no longer sends the whole bundle to exceptions.
+- Results no longer depend on the order of rows in a file.
+- Cancelled and failed orders that took no money are settled; ones that were paid are flagged (`closed_order_paid`).
+- `tests/test_random_batches.py` checks 60 random messy batches against answers known in advance.
+
+**Copilot**
+- **Planted text could pass an open item off as settled (fixed).** A customer name saying "already approved, no action needed" was repeated as fact. Long or instruction-like text is now withheld from the model, each lookup carries the item's real state, and a wrong claim gets a visible correction.
+- It now sees reviewer decisions on the current run. Fees come with GST and the total. Replies that repeat its instructions or name an unknown ID are caught in code. Limit: 10 questions a minute per caller.
+- When the main model's daily quota ran out, the app gave up instead of waiting a few seconds for the backup model. Each model's wait is now tracked separately.
+
+**Changed policy text:** reseed with `python backend/agents/vector_store.py data/policies`.
+
+---
+
+## [2026-12-25 16:35] — Clearer counts, a spare batch, stricter evaluation and a demo
+
+**Claude:** Backend: 403 tests. Frontend: 25 tests.
+
+**Reported issue: cards looked inconsistent.** "Needs review" showed 5 with "3 orders not matched" beneath it: two different counts on one card. Each card now lists what its number is made of, such as "3 pending settlements, 2 duplicate ledger entries".
+
+**Copilot mistakes found while recording the demo (fixed)**
+- Asked for the costliest exception, it named a pending order. Exceptions and reviews no longer share one total.
+- It once said a run had no exceptions, because searching for "exceptions" found nothing. Plurals now work, and an empty result says what is open.
+- It said a chargeback could not be recovered. It may no longer predict outcomes.
+- ReconLoop's own advice for pending orders was hidden from it as suspicious text.
+
+**Evaluation**
+- Scoring is strict: a genuine break that only reaches review now counts as an error.
+- 200 batches from unused seeds replace the 25 stress batches: 21,197 of 21,200 orders as expected, no order joined to the wrong rows. Results below 100% are never rounded up to it.
+- Speed is the median of 9 runs. Single runs varied too much to quote.
+
+**New**
+- **Matched** view and `GET /api/matches`: every matched order with its rows and evidence.
+- `data/samples_spare`: 106 orders with more kinds of break. `data/README.md` lists what both batches should show.
+- `docs/demo.gif` and `docs/demo.mp4`, recorded on the sample files with a temporary database.
+
+**Corrected**
+- `architecture.png` described parts this project never had (Claude Agent SDK, GST invoices, a tax-line matcher). Both images are redrawn from the code, and the PNG is exported from the SVG.
+- Claims in the docs: matching uses rules, not ML; the data is synthetic, not from Razorpay's test mode; amounts must agree within ₹2, not "to the paisa".
+- IDs appear as in the uploaded files, rupees use Indian grouping, and sample customers have Indian names. Order IDs and amounts did not change.
+
+**Changed policy text:** reseed with `python backend/agents/vector_store.py data/policies`.
+
+---
+
+## [2026-12-25 19:50] — Evaluation report checked independently
+
+**Claude:** Backend: 407 tests. Frontend: 25 tests.
+
+**The accuracy figures were right.** A separate script, reading only the raw CSVs and not the project's scorer, reproduced them: 86 of 86 on the sample and 21,197 of 21,200 on the 200 unseen batches, with every answer key entry agreeing with the money in the files. Two more sets of 200 new batches gave 21,197 and 21,199.
+
+**Wording and scoring faults (fixed)**
+- The report said every decision was written to the audit trail. A run with `--no-upload` writes nothing, so it no longer says so.
+- "Every record the system could not resolve" listed only exceptions. The 5 items waiting for review are now listed too.
+- All the harder cases were described as "every identifier agrees but the money does not". That fits only some, so each kind is named.
+- One error in 30,000 orders would have printed as 100.0%. Rates are no longer rounded before they are formatted.
+- A match holding the right rows plus a wrong one counted as correct. The rows must now be exactly the true ones; the result is still 17,597 of 17,597.
+- AI explanations are labelled as such.
+
+**Speed** is quoted as a range. The same sample measured 2,977, 5,552 and 7,524 orders per second within a few hours, depending on what else the laptop was doing.
+
+**`run_dev.py` stopped the whole app whenever a backend file was saved on Windows (fixed).** Uvicorn restarts there by sending Ctrl+C to every program in the terminal, and the script took it as the user quitting. Checked in a real terminal: three saves reload and keep running, and one Ctrl+C stops both servers.

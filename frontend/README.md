@@ -1,32 +1,23 @@
-# React + TypeScript + Vite
+# ReconLoop frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React 19, TypeScript, Vite and Tailwind CSS v4. Setup for the whole project is in the [root README](../README.md).
 
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm install
+npm run dev      # http://localhost:5173, expects the API on :8000
+npm run lint     # oxlint and formatting (fix with `npm run format`)
+npm test         # vitest, 25 tests
+npm run build    # type-check and bundle
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Set `VITE_API_BASE` to use an API at another address. It is baked in at build time.
+
+| Path | Contents |
+|---|---|
+| `src/api.ts` | Typed client for every endpoint, plus job progress (stream with polling fallback) |
+| `src/access.ts` | The API's access token, kept for the browser tab |
+| `src/pages/` | Landing page and upload flow |
+| `src/components/` | Dashboard, open items, matched orders, resolve form, copilot. `SafeMarkdown` renders all AI text, without links or images |
+| `src/format.ts` | How amounts, dates, causes and row IDs are shown |
+| `src/hooks/` | Theme, hash navigation, voice input |
+| `src/index.css` | Colour tokens for light and dark themes |

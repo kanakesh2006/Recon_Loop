@@ -4,17 +4,22 @@ services:
       context: .
       dockerfile: backend.Dockerfile
     ports:
-      - "8000:8000"
+      # Local machine only. Set ACCESS_TOKEN before exposing this to a network.
+      - "127.0.0.1:8000:8000"
     env_file:
-      - .env
+      - path: .env
+        required: false
     restart: unless-stopped
 
   frontend:
     build:
       context: .
       dockerfile: frontend.Dockerfile
+      args:
+        VITE_API_BASE: ${VITE_API_BASE:-http://localhost:8000}
     ports:
-      - "5173:80"
+      - "127.0.0.1:5173:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     restart: unless-stopped

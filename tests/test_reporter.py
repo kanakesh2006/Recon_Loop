@@ -1,3 +1,6 @@
+import pytest
+
+from backend.eval import reporter
 from backend.eval.harness import CategoryResult, EvalMetrics
 from backend.eval.reporter import generate_markdown_report
 
@@ -91,8 +94,41 @@ def test_honest_exception_list_present_even_when_empty():
     assert "No unresolved exceptions." in report
 
 
-def test_methodology_mentions_held_out_batch():
+def test_items_waiting_for_review_are_listed_too():
+    metrics = _metrics()
+    metrics.open_reviews = [
+        {
+            "txn_ids": ["led_order_b"],
+            "rule_or_model": "pending_order",
+            "details": {"reason": "not settled yet", "explanation_source": "rules"},
+            "explanation": "Not settled yet. Suggested action: wait.",
+        }
+    ]
+
+    report = generate_markdown_report(metrics)
+
+    assert "### Waiting for review (1)" in report
+    assert "`led_order_b`" in report and "not settled yet" in report
+    # Text written by rules is never passed off as the AI's.
+    assert "AI explanation" not in report
+
+
+def test_methodology_says_how_answers_are_known():
     report = generate_markdown_report(_metrics())
 
-    assert "held-out labeled batch" in report
-    assert "ground truth" in report
+    assert "the pipeline never reads those answers" in report
+    assert "unseen" in report
+
+
+@pytest.mark.parametrize(
+    "value, shown",
+    [
+        (None, "n/a"),
+        (0.9419, "94.2%"),
+        (1, "100.0%"),
+        (21197 / 21200, "99.98%"),
+        (29_999 / 30_000, "99.99%"),
+    ],
+)
+def test_a_few_errors_never_round_up_to_a_perfect_score(value, shown):
+    assert reporter._pct(value) == shown

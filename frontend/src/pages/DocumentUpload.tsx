@@ -1,266 +1,179 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import {
+  type Job,
+  type JobResult,
+  type Source,
+  startProcessing,
+  startSample,
+  watchJob,
+} from "../api";
 import FileUpload from "../components/FileUpload";
-import { uploadFiles, streamJobProgress, formatMatchRate } from "../api";
+import Notice from "../components/Notice";
+import StatCard from "../components/StatCard";
+import { describeCauses, formatPercent, formatRupees, humanize } from "../format";
 
-interface JobStatus {
-  job_id: string;
-  status: string;
-  progress: number;
-  message: string;
-  result?: {
-    match_rate: number | null;
-    auto_matched: number | null;
-    needs_review: number | null;
-    exceptions: number | null;
-  };
-  error?: string;
-}
-
-interface DocumentUploadProps {
-  onNavigateToDashboard?: () => void;
-}
-
-export default function DocumentUpload({ onNavigateToDashboard }: DocumentUploadProps) {
-  const [step, setStep] = useState<"upload" | "processing" | "results">("upload");
-  const [jobId, setJobId] = useState<string | null>(null);
-  const [jobStatus, setJobStatus] = useState<JobStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const handleFilesConfirmed = useCallback(async (filesParam: Record<string, File>) => {
-    setError(null);
-    const result = await uploadFiles(filesParam);
-    if (result.job_id) {
-      setJobId(result.job_id);
-      setStep("processing");
-    } else {
-      setError("Failed to start processing");
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!jobId || step !== "processing") return;
-
-    let cleanup: (() => void) | undefined;
-
-    const setupStream = async () => {
-      try {
-        cleanup = await streamJobProgress(
-          jobId,
-          (data) => {
-            setJobStatus((prev) => ({
-              ...prev,
-              job_id: jobId,
-              ...data,
-            }) as JobStatus);
-          },
-          (data) => {
-            setJobStatus((prev) => ({
-              ...prev,
-              job_id: jobId,
-              ...data,
-            }) as JobStatus);
-            setStep("results");
-            if (data.status === "failed") {
-              // @ts-ignore fallback to message if error is not specifically provided
-              setError(data.error || data.message || "Processing failed");
-            }
-          },
-          (err) => {
-            console.error("SSE stream error:", err);
-            setError(err.message || "Stream connection lost");
-          }
-        );
-      } catch (err) {
-        console.error("Failed to start job stream:", err);
-      }
-    };
-
-    setupStream();
-
-    return () => {
-      if (cleanup) cleanup();
-    };
-  }, [jobId, step]);
-
-  const handleCancel = () => {
-    setStep("upload");
-    setJobId(null);
-    setJobStatus(null);
-    setError(null);
-  };
-
-  const handleRetry = () => {
-    setError(null);
-    setStep("upload");
-    setJobId(null);
-    setJobStatus(null);
-  };
+function Results({
+  result,
+  onRestart,
+  onDone,
+}: {
+  result: JobResult;
+  onRestart: () => void;
+  onDone: () => void;
+}) {
+  const skipped = result.ingestion.filter(({ issues }) => issues.length > 0);
 
   return (
-    <div className="min-h-screen bg-cream text-text-dark dark:bg-brown dark:text-cream transition-colors duration-300">
-      <main className="mx-auto max-w-4xl px-6 py-8">
-        {error && (
-          <div className="mb-6 animate-fade-up card border-rose-400/30 bg-rose-50/50 dark:bg-rose-950/20 p-5 text-sm text-rose-700 dark:text-rose-300">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="font-semibold">Error</p>
-                <p className="mt-1 text-rose-300/80 dark:text-rose-400">{error}</p>
-              </div>
-              <button onClick={handleRetry} className="btn-secondary">
-                Try Again
-              </button>
-            </div>
+    <div className="animate-fade-up space-y-6">
+      <h1 className="text-2xl font-bold">Reconciliation complete</h1>
+      {!result.audit.persisted && (
+        <Notice tone="warning" title="This run was not saved to the audit log">
+          {result.audit.problem} The results are kept until the server restarts.
+        </Notice>
+      )}
+      {skipped.length > 0 && (
+        <Notice tone="warning" title="Some rows need attention">
+          <ul className="list-disc space-y-1 pl-5">
+            {skipped.flatMap(({ source, issues }) =>
+              issues.map(({ line, reason }) => (
+                <li key={`${source}-${line}`}>{`${humanize(source)} line ${line}: ${reason}`}</li>
+              )),
+            )}
+          </ul>
+        </Notice>
+      )}
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCard
+          label="Auto-match rate"
+          value={formatPercent(result.match_rate)}
+          sub={`${result.auto_matched_count} of ${result.total_events} orders`}
+        />
+        <StatCard
+          label="Needs review"
+          value={result.review_items}
+          sub={describeCauses(result.causes.needs_review)}
+          tone="text-warn"
+        />
+        <StatCard
+          label="Exceptions"
+          value={result.exception_items}
+          sub={describeCauses(result.causes.exception)}
+          tone="text-danger"
+        />
+        <StatCard
+          label="Value of exceptions"
+          value={formatRupees(result.exposure_paise)}
+          sub="Money that does not add up"
+        />
+      </div>
+      <div className="flex flex-wrap gap-3">
+        <button type="button" className="btn-primary" onClick={onDone}>
+          Open the dashboard
+        </button>
+        <button type="button" className="btn-secondary" onClick={onRestart}>
+          Run another
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export default function DocumentUpload({ onDone }: { onDone: () => void }) {
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [job, setJob] = useState<Job | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!jobId) return;
+    const fail = (reason: string) => {
+      setError(reason);
+      setJobId(null);
+      setJob(null);
+    };
+    return watchJob(
+      jobId,
+      (update) => {
+        if (update.status === "failed") fail(update.error ?? "Processing failed.");
+        else setJob(update);
+      },
+      (err) => fail(err.message),
+    );
+  }, [jobId]);
+
+  const submit = async (start: () => Promise<string>) => {
+    setSubmitting(true);
+    setError(null);
+    try {
+      setJobId(await start());
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const restart = () => {
+    setJobId(null);
+    setJob(null);
+  };
+
+  if (job?.result) return <Results result={job.result} onRestart={restart} onDone={onDone} />;
+
+  const progress = job?.progress ?? 0;
+  return (
+    <div className="mx-auto max-w-3xl space-y-6">
+      {error && (
+        <Notice tone="error" title="That did not work">
+          {error}
+        </Notice>
+      )}
+
+      {/* Hidden rather than unmounted, so a failed job does not lose the chosen files. */}
+      <div hidden={jobId !== null} className="space-y-6">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold">Upload reconciliation files</h1>
+            <p className="mt-1 text-sm text-muted">
+              Add a ledger, a gateway settlement report and a bank statement.
+            </p>
           </div>
-        )}
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => void submit(startSample)}
+            disabled={submitting}
+          >
+            Use sample data
+          </button>
+        </div>
+        <FileUpload
+          busy={submitting}
+          onConfirm={(files: Record<Source, File>) => void submit(() => startProcessing(files))}
+        />
+      </div>
 
-        {step === "upload" && (
-          <div className="animate-fade-up">
-            <div className="mb-6">
-              <h1 className="text-3xl font-black tracking-tight text-brown dark:text-cream mb-2">
-                Upload Reconciliation Files
-              </h1>
-              <p className="text-muted">
-                Upload your Ledger, Settlement, and Bank Statement CSV files.
-                We'll auto-detect the file types and run the reconciliation pipeline.
-              </p>
-            </div>
-
-            <FileUpload
-              onFilesConfirmed={(files) => handleFilesConfirmed(files)}
-              onCancel={() => {}}
+      {jobId && (
+        <div className="card space-y-4 p-8 text-center">
+          <h1 className="text-xl font-bold">Reconciling your files</h1>
+          <p className="text-sm text-muted" aria-live="polite">
+            {job?.message ?? "Starting…"}
+          </p>
+          <div
+            role="progressbar"
+            aria-label="Reconciliation progress"
+            aria-valuenow={progress}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="h-2.5 overflow-hidden rounded-full bg-line"
+          >
+            <div
+              className="h-full rounded-full bg-accent transition-[width] duration-500"
+              style={{ width: `${progress}%` }}
             />
           </div>
-        )}
-
-        {step === "processing" && (
-          <div className="animate-fade-up text-center">
-            <div className="card max-w-md mx-auto p-8">
-              <div className="mb-6">
-                <div className="relative w-20 h-20 mx-auto mb-6">
-                  {/* Outer pulsing ring */}
-                  <div
-                    className="absolute inset-0 rounded-full border-4 border-amber-400/20"
-                    style={{ animation: "pulse-ring 2s ease-in-out infinite" }}
-                  />
-                  {/* Spinning arc */}
-                  <svg className="w-full h-full" viewBox="0 0 80 80" style={{ animation: "spin 1.2s linear infinite" }}>
-                    <circle
-                      cx="40" cy="40" r="34"
-                      fill="none"
-                      stroke="rgba(212, 165, 67, 0.15)"
-                      strokeWidth="6"
-                    />
-                    <circle
-                      cx="40" cy="40" r="34"
-                      fill="none"
-                      stroke="url(#spinner-gradient)"
-                      strokeWidth="6"
-                      strokeLinecap="round"
-                      strokeDasharray="160"
-                      strokeDashoffset="120"
-                    />
-                    <defs>
-                      <linearGradient id="spinner-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
-                        <stop offset="0%" stopColor="#F59E0B" />
-                        <stop offset="100%" stopColor="#D4A543" />
-                      </linearGradient>
-                    </defs>
-                  </svg>
-                  {/* Center percentage */}
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <span className="text-sm font-black text-brown">{jobStatus?.progress ?? 0}%</span>
-                  </div>
-                </div>
-                <h3 className="text-xl font-bold text-brown dark:text-cream mb-2">
-                  Processing your files...
-                </h3>
-                <p className="text-muted mb-6">{jobStatus?.message || "Processing..."}</p>
-                <div className="w-full h-2.5 bg-brown/10 rounded-full overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all duration-500 ease-out"
-                    style={{
-                      width: `${jobStatus?.progress || 0}%`,
-                      background: "linear-gradient(90deg, #D4A543, #F59E0B)",
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {step === "results" && jobStatus && (
-          <div className="animate-fade-up space-y-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <h1 className="text-3xl font-black tracking-tight text-brown dark:text-cream">
-                  Reconciliation Complete
-                </h1>
-                <p className="text-muted mt-1">
-                  Processing completed successfully. Here are your results.
-                </p>
-              </div>
-              <button onClick={handleCancel} className="btn-secondary">
-                New Upload
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-              <div className="card">
-                <p className="text-xs font-semibold tracking-widest text-muted uppercase">Match Rate</p>
-                <p className="mt-2 text-4xl font-black tracking-tight stat-value">
-                  {formatMatchRate(jobStatus.result?.match_rate as number | null)}
-                </p>
-              </div>
-              <div className="card">
-                <p className="text-xs font-semibold tracking-widest text-muted uppercase">Auto Matched</p>
-                <p className="mt-2 text-4xl font-black tracking-tight stat-value-emerald">
-                  {jobStatus.result?.auto_matched ?? "—"}
-                </p>
-              </div>
-              <div className="card">
-                <p className="text-xs font-semibold tracking-widest text-muted uppercase">Needs Review</p>
-                <p className="mt-2 text-4xl font-black tracking-tight stat-value-amber">
-                  {jobStatus.result?.needs_review ?? "—"}
-                </p>
-              </div>
-              <div className="card">
-                <p className="text-xs font-semibold tracking-widest text-muted uppercase">Exceptions</p>
-                <p className="mt-2 text-4xl font-black tracking-tight stat-value-rose">
-                  {jobStatus.result?.exceptions ?? "—"}
-                </p>
-              </div>
-            </div>
-
-            <div className="card">
-              <h3 className="text-lg font-bold text-brown dark:text-cream mb-4">Processing Details</h3>
-              <pre className="text-sm text-muted overflow-auto max-h-60">
-                {JSON.stringify(jobStatus, null, 2)}
-              </pre>
-            </div>
-
-            <div className="flex justify-end gap-3">
-              <button onClick={handleCancel} className="btn-secondary">
-                New Upload
-              </button>
-              <button
-                onClick={() => onNavigateToDashboard?.()}
-                className="btn-primary"
-              >
-                Go to Dashboard →
-              </button>
-            </div>
-          </div>
-        )}
-      </main>
-
-      {/* Keyframe for pulse-ring animation */}
-      <style>{`
-        @keyframes pulse-ring {
-          0%, 100% { transform: scale(1); opacity: 0.5; }
-          50% { transform: scale(1.15); opacity: 0.2; }
-        }
-      `}</style>
+        </div>
+      )}
     </div>
   );
 }

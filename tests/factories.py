@@ -21,6 +21,7 @@ def ledger_txn(
         reference=reference,
         counterparty="Test Customer",
         txn_type=txn_type,
+        is_duplicate=bool(suffix),
         raw_record={"order_id": reference, "status": status},
     )
 
@@ -43,6 +44,7 @@ def settlement_txn(
         reference=reference,
         counterparty="mer_test",
         txn_type=txn_type,
+        direction="debit" if txn_type == "chargeback" else "credit",
         raw_record={
             "settlement_id": f"setl_{sid}",
             "txn_ref": reference,
@@ -68,5 +70,6 @@ def bank_txn(
         reference=reference,
         counterparty="RAZORPAY PAYOUT",
         txn_type=txn_type,
+        direction="debit" if direction == "dr" else "credit",
         raw_record={"reference_no": reference},
     )

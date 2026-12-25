@@ -1,71 +1,72 @@
-import { useState } from "react";
+import AccessGate from "./components/AccessGate";
 import Dashboard from "./components/Dashboard";
+import ThemeToggle from "./components/ThemeToggle";
+import { useHashPage } from "./hooks/useHashPage";
 import DocumentUpload from "./pages/DocumentUpload";
 import Hero from "./pages/Hero";
-import { ThemeProvider } from "./context/ThemeContext";
-import "./index.css";
 
-type Page = "hero" | "dashboard" | "upload";
+const PAGES = ["home", "dashboard", "upload"] as const;
+const NAV = [
+  { page: "dashboard", label: "Dashboard" },
+  { page: "upload", label: "Upload" },
+] as const;
 
 export default function App() {
-  const [page, setPage] = useState<Page>("hero");
+  const [page, goTo] = useHashPage(PAGES);
 
   return (
-    <ThemeProvider>
-      <div className="min-h-screen bg-cream text-text-dark transition-colors duration-300">
-        <header className="border-b border-white/20 backdrop-blur-md bg-white/40 sticky top-0 z-50">
-          <div className="mx-auto flex max-w-7xl items-center gap-4 px-6 py-4">
-            <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-gradient-to-br from-brown via-brown-light to-brown-lighter shadow-lg shadow-brown/25 p-2">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="w-full h-full text-cream">
+    <div className="flex min-h-screen flex-col">
+      <header className="sticky top-0 z-50 border-b border-line bg-panel">
+        <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3 sm:gap-4 sm:px-6">
+          <a href="#home" className="flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary p-2 text-on-primary">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
                 <path d="M8 8a4 4 0 1 0 0 8 4 4 0 0 0 4-4 4 4 0 1 1 0-8 4 4 0 0 1 4 4 4 4 0 1 0 0 8 4 4 0 0 0 4-4" />
               </svg>
-            </div>
-            <div className="flex-1 cursor-pointer" onClick={() => setPage("hero")}>
-              <h1 className="text-xl font-black tracking-tight text-brown">
-                Recon<span className="bg-gradient-to-r from-brown-light to-brown-lighter bg-clip-text text-transparent">Loop</span>
-              </h1>
-              <p className="text-xs text-slate-600 font-medium">
+            </span>
+            <span>
+              <span className="block text-xl font-bold max-sm:sr-only">ReconLoop</span>
+              <span className="hidden text-xs text-muted md:block">
                 Multi-source reconciliation · explainable exceptions · audited decisions
-              </p>
-            </div>
-            <nav className="ml-auto flex items-center gap-3">
-              <button
-                onClick={() => setPage("dashboard")}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
-                  page === "dashboard"
-                    ? "bg-brown text-cream"
-                    : "text-slate-600 hover:text-brown"
-                }`}
-              >
-                Dashboard
-              </button>
-              <button
-                onClick={() => setPage("upload")}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
-                  page === "upload"
-                    ? "bg-brown text-cream"
-                    : "text-slate-600 hover:text-brown"
-                }`}
-              >
-                Upload
-              </button>
-              <span className="hidden rounded-full border border-brown/30 bg-brown/10 px-3 py-1 text-[11px] font-bold tracking-wider text-brown uppercase sm:block">
-                Razorpay AI Buildathon · Track 04
               </span>
-            </nav>
-          </div>
-        </header>
+            </span>
+          </a>
+          <nav className="ml-auto flex items-center gap-1" aria-label="Main">
+            {NAV.map(({ page: target, label }) => (
+              <a
+                key={target}
+                href={`#${target}`}
+                aria-current={page === target ? "page" : undefined}
+                className="rounded-md px-3 py-1.5 text-sm font-semibold text-muted transition-colors hover:text-ink aria-[current=page]:bg-primary aria-[current=page]:text-on-primary"
+              >
+                {label}
+              </a>
+            ))}
+          </nav>
+          <ThemeToggle />
+        </div>
+      </header>
 
-        <main className="mx-auto max-w-7xl px-6 py-6">
-          {page === "hero" && <Hero onGetStarted={() => setPage("dashboard")} />}
-          {page === "dashboard" && <Dashboard />}
-          {page === "upload" && <DocumentUpload onNavigateToDashboard={() => setPage("dashboard")} />}
-        </main>
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+        {page === "home" && <Hero onGetStarted={() => goTo("dashboard")} />}
+        {page !== "home" && (
+          <AccessGate>
+            {page === "dashboard" && <Dashboard onUpload={() => goTo("upload")} />}
+            {page === "upload" && <DocumentUpload onDone={() => goTo("dashboard")} />}
+          </AccessGate>
+        )}
+      </main>
 
-        <footer className="border-t border-brown/10 py-4 text-center text-[11px] text-slate-500 font-medium">
-          Every match and exception on this page is written to an immutable audit trail.
-        </footer>
-      </div>
-    </ThemeProvider>
+      <footer className="border-t border-line px-4 py-4 text-center text-xs text-muted">
+        Razorpay AI Buildathon · Track 04
+      </footer>
+    </div>
   );
 }

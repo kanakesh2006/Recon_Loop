@@ -1,6 +1,6 @@
 """ReconLoop synthetic data generator.
 
-Produces a labeled held-out batch across three heterogeneous sources:
+Produces a labelled batch across three heterogeneous sources:
   - internal_ledger.csv     (merchant's own records)
   - gateway_settlement.csv  (Razorpay-style gateway settlements)
   - bank_statement.csv      (bank account feed)
@@ -10,7 +10,9 @@ Clean records and deliberately-injected edge cases (see docs/raw_schemas.md) are
 generated together so ground truth is known before the pipeline ever runs.
 
 Usage:
-    python data/generate_synthetic.py --count 60 --output data/samples --seed 42
+    python data/generate_synthetic.py                      # data/samples, seed 42
+    python data/generate_synthetic.py --output data/samples_spare --seed 2027 \\
+        --stress --start 2026-10-01                        # the spare batch
 """
 
 from __future__ import annotations
@@ -59,7 +61,7 @@ GROUND_TRUTH_COLUMNS = [
     "notes",
 ]
 
-# Edge-case mix from the build doc (Section 6) / implementation plan (P1-04).
+# Edge-case mix from the build doc (Section 6).
 # bundled_match: 2 bundles x 3 orders each = 6 events.
 EDGE_CASE_COUNTS = {
     "bundled_match": 2,
@@ -72,6 +74,18 @@ EDGE_CASE_COUNTS = {
     "chargeback": 2,
 }
 BUNDLE_SIZE = 3
+
+# Breaks that share valid identifiers but where the money or a record is wrong.
+# Off by default so the 86-event headline batch stays comparable across versions.
+STRESS_CASE_COUNTS = {
+    "short_settlement": 3,
+    "gross_mismatch": 2,
+    "fee_overcharge": 3,
+    "bank_short_credit": 2,
+    "missing_bank_credit": 3,
+    "bank_rounding": 3,
+    "same_price_typos": 2,
+}
 
 FEE_PCT = Decimal("0.02")
 FEE_FLAT = Decimal("3")
@@ -142,10 +156,11 @@ def make_typo(value: str) -> str:
 
 
 class SyntheticGenerator:
-    def __init__(self, seed: int):
+    def __init__(self, seed: int, start: date = BASE_DATE):
         random.seed(seed)
         Faker.seed(seed)
-        self.fake = Faker()
+        self.fake = Faker("en_IN")
+        self.start = start
         self.merchant_id = gen_merchant_id()
         self.ledger_rows: list[dict] = []
         self.settlement_rows: list[dict] = []
@@ -155,7 +170,7 @@ class SyntheticGenerator:
     # ------------------------------------------------------------------ helpers
 
     def _rand_order_date(self) -> date:
-        return BASE_DATE + timedelta(days=random.randint(0, DATE_SPREAD_DAYS - 1))
+        return self.start + timedelta(days=random.randint(0, DATE_SPREAD_DAYS - 1))
 
     def _new_order(self) -> tuple[str, Decimal, date, str, str]:
         return (
@@ -266,31 +281,46 @@ class SyntheticGenerator:
         lag_range: tuple[int, int] = (1, 2),
         net_delta: Decimal = Decimal("0.00"),
         ledger_status: str = "completed",
-        typo_bank_ref_of: str | None = None,
+        expected: str = "matched",
+        gross_factor: Decimal = Decimal("1"),
+        fee_factor: Decimal = Decimal("1"),
+        bank_delta: Decimal = Decimal("0.00"),
+        has_bank_row: bool = True,
+        typo_utr: bool = False,
+        order: tuple[str, Decimal, date, str, str] | None = None,
     ) -> None:
         """One order flowing through ledger -> settlement -> bank, with knobs
-        for the amount-tolerance and date-drift edge cases."""
-        order_id, amount, order_date, method, customer = self._new_order()
+        for every edge case that keeps the one-order, one-payout shape."""
+        order_id, amount, order_date, method, customer = order or self._new_order()
         settle_date = order_date + timedelta(days=random.randint(*lag_range))
-        fee, tax = calc_fee_tax(amount)
-        net = amount - fee - tax + net_delta
+        gross = (amount * gross_factor).quantize(PAISE, rounding=ROUND_HALF_UP)
+        fee, tax = calc_fee_tax(gross)
+        fee, tax = (
+            (part * fee_factor).quantize(PAISE, rounding=ROUND_HALF_UP)
+            for part in (fee, tax)
+        )
+        net = gross - fee - tax + net_delta
         utr = gen_utr(settle_date)
 
         self._add_ledger(
             order_id, customer, amount, order_date, method, ledger_status, notes
         )
         settlement_id = self._add_settlement(
-            order_id, amount, fee, tax, net, settle_date, utr, "processed"
+            order_id, gross, fee, tax, net, settle_date, utr, "processed"
         )
 
-        utr_in_ref = typo_bank_ref_of if typo_bank_ref_of else utr
-        bank_ref = f"NEFT/{utr_in_ref}/RZPPAYOUT"
-        bank_date = settle_date + timedelta(days=random.randint(0, 1))
-        self._add_bank(
-            bank_date, "RAZORPAY SOFTWARE PVT LTD PAYOUT", bank_ref, credit=net
-        )
+        bank_ref = ""
+        if has_bank_row:
+            bank_ref = f"NEFT/{make_typo(utr) if typo_utr else utr}/RZPPAYOUT"
+            bank_date = settle_date + timedelta(days=random.randint(0, 1))
+            self._add_bank(
+                bank_date,
+                "RAZORPAY SOFTWARE PVT LTD PAYOUT",
+                bank_ref,
+                credit=net + bank_delta,
+            )
 
-        self._add_gt(order_id, settlement_id, bank_ref, "matched", label, notes)
+        self._add_gt(order_id, settlement_id, bank_ref, expected, label, notes)
 
     def clean_event(self) -> None:
         self._matched_event(label="clean_match", notes="regular sale")
@@ -477,7 +507,7 @@ class SyntheticGenerator:
             f"chargeback reversal of Rs {money(amount)}",
         )
 
-    def bundled_event(self) -> None:
+    def bundled_match_event(self) -> None:
         # 3 orders settled in one payout: settlements share the payout UTR and the
         # bank sees a single credit for the summed net amount.
         orders = [self._new_order() for _ in range(BUNDLE_SIZE)]
@@ -531,7 +561,77 @@ class SyntheticGenerator:
                 f"bundled payout {payout_utr} covering {BUNDLE_SIZE} orders",
             )
 
+    # ------------------------------------------------------------------ stress
+
+    def short_settlement_event(self) -> None:
+        self._matched_event(
+            label="short_settlement",
+            notes="gateway withheld money without declaring a refund",
+            net_delta=Decimal(-random.randint(5, 60)),
+            expected="exception",
+        )
+
+    def gross_mismatch_event(self) -> None:
+        self._matched_event(
+            label="gross_mismatch",
+            notes="gateway captured less than the ledger order value",
+            gross_factor=Decimal(random.randint(50, 95)) / 100,
+            expected="exception",
+        )
+
+    def fee_overcharge_event(self) -> None:
+        self._matched_event(
+            label="fee_overcharge",
+            notes="gateway charged twice the scheduled fee",
+            fee_factor=Decimal("2"),
+            expected="review",
+        )
+
+    def bank_short_credit_event(self) -> None:
+        self._matched_event(
+            label="bank_short_credit",
+            notes="bank credited less than the gateway settled",
+            bank_delta=Decimal(-random.randint(5, 60)),
+            expected="exception",
+        )
+
+    def missing_bank_credit_event(self) -> None:
+        self._matched_event(
+            label="missing_bank_credit",
+            notes="settled at the gateway but never reached the bank",
+            has_bank_row=False,
+            expected="review",
+        )
+
+    def bank_rounding_event(self) -> None:
+        delta = Decimal(random.randint(1, 150)) / 100 * random.choice((1, -1))
+        self._matched_event(
+            label="bank_rounding",
+            notes=f"bank credit off by Rs {money(delta)}",
+            bank_delta=delta,
+        )
+
+    def same_price_typos_event(self) -> None:
+        # Two orders identical in price and date, both with a mistyped bank UTR:
+        # only the reference can tell which credit belongs to which order.
+        _, amount, order_date, method, _ = self._new_order()
+        for _ in range(2):
+            self._matched_event(
+                label="same_price_typos",
+                notes="same price and day as another order, UTR mistyped",
+                lag_range=(1, 1),
+                typo_utr=True,
+                order=(gen_order_id(), amount, order_date, method, self.fake.name()),
+            )
+
     # ------------------------------------------------------------------ output
+
+    def add_cases(self, counts: dict[str, int]) -> None:
+        """Inject each labelled case by calling its `<label>_event` method."""
+        for label, repeat in counts.items():
+            inject = getattr(self, f"{label}_event")
+            for _ in range(repeat):
+                inject()
 
     def finalize(self) -> None:
         """Sort bank rows chronologically and recompute the running balance."""
@@ -560,27 +660,21 @@ class SyntheticGenerator:
         return lines
 
 
-def generate(count: int, edge_cases: bool, seed: int) -> SyntheticGenerator:
-    gen = SyntheticGenerator(seed=seed)
+def generate(
+    count: int,
+    edge_cases: bool,
+    seed: int,
+    stress: bool = False,
+    start: date = BASE_DATE,
+) -> SyntheticGenerator:
+    gen = SyntheticGenerator(seed=seed, start=start)
     for _ in range(count):
         gen.clean_event()
     if edge_cases:
-        for _ in range(EDGE_CASE_COUNTS["bundled_match"]):
-            gen.bundled_event()
-        for _ in range(EDGE_CASE_COUNTS["partial_refund"]):
-            gen.partial_refund_event()
-        for _ in range(EDGE_CASE_COUNTS["rounding_diff"]):
-            gen.rounding_diff_event()
-        for _ in range(EDGE_CASE_COUNTS["duplicate_id"]):
-            gen.duplicate_id_event()
-        for _ in range(EDGE_CASE_COUNTS["date_drift"]):
-            gen.date_drift_event()
-        for _ in range(EDGE_CASE_COUNTS["ref_typo"]):
-            gen.ref_typo_event()
-        for _ in range(EDGE_CASE_COUNTS["pending"]):
-            gen.pending_event()
-        for _ in range(EDGE_CASE_COUNTS["chargeback"]):
-            gen.chargeback_event()
+        # Order is part of the seed contract: append new cases, never reorder.
+        gen.add_cases(EDGE_CASE_COUNTS)
+    if stress:
+        gen.add_cases(STRESS_CASE_COUNTS)
     gen.finalize()
     return gen
 
@@ -609,12 +703,29 @@ def main(argv: list[str] | None = None) -> int:
         default=True,
         help="inject labeled edge cases (default: on)",
     )
+    parser.add_argument(
+        "--stress",
+        action="store_true",
+        help="also inject breaks where identifiers agree but the money does not",
+    )
+    parser.add_argument(
+        "--start",
+        type=date.fromisoformat,
+        default=BASE_DATE,
+        help=f"first order date (default: {BASE_DATE})",
+    )
     args = parser.parse_args(argv)
 
     if args.count < 1:
         parser.error("--count must be >= 1")
 
-    gen = generate(count=args.count, edge_cases=args.edge_cases, seed=args.seed)
+    gen = generate(
+        count=args.count,
+        edge_cases=args.edge_cases,
+        seed=args.seed,
+        stress=args.stress,
+        start=args.start,
+    )
 
     out_dir = Path(args.output)
     out_dir.mkdir(parents=True, exist_ok=True)
