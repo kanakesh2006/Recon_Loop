@@ -1,7 +1,29 @@
 from datetime import date
 from decimal import Decimal
 
-from backend.matching.utils import amount_diff_paise, date_diff_days, extract_utr
+import pytest
+
+from backend.matching.utils import (
+    amount_diff_paise,
+    date_diff_days,
+    extract_utr,
+    rupees,
+)
+
+
+@pytest.mark.parametrize(
+    "paise, shown",
+    [
+        (0, "₹0.00"),
+        (160300, "₹1,603.00"),
+        (9994300, "₹99,943.00"),
+        (20213549, "₹2,02,135.49"),
+        (Decimal("1234567890"), "₹1,23,45,678.90"),
+        (-160300, "-₹1,603.00"),
+    ],
+)
+def test_rupees_use_indian_grouping_like_the_dashboard(paise, shown):
+    assert rupees(paise) == shown
 
 
 def test_extract_utr_standard_neft():

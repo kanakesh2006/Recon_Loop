@@ -109,6 +109,8 @@ _PLAYBOOK: dict[str, tuple[str, str]] = {
     ),
 }
 
+SUGGESTED_ACTIONS = frozenset(action for action, _ in _PLAYBOOK.values())
+
 
 @dataclass(frozen=True)
 class Diagnosis:

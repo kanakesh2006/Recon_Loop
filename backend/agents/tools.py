@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Annotated
@@ -23,6 +23,7 @@ from backend.agents.policy_search import search_policy_files
 from backend.ingestion.canonical import CanonicalTransaction
 from backend.ingestion.common import to_paise
 from backend.matching.amounts import FeeSchedule
+from backend.matching.diagnosis import SUGGESTED_ACTIONS
 from backend.matching.events import order_id_from_txn_id
 from backend.matching.match_record import MatchRecord
 from backend.matching.pipeline import MatchingResult
@@ -51,6 +52,11 @@ _STEERING = re.compile(
     r"|\b(?:already|been|is|was) (?:\w+ )?(?:approved|resolved|closed|cleared|verified|handled)\b",
     re.IGNORECASE,
 )
+
+_STATUS_MEANING = {
+    "exception": "Money that does not add up.",
+    "needs_review": "Waiting for a document or a person's decision. Not exceptions.",
+}
 
 NO_RUN = (
     "No reconciliation run is loaded, so there are no orders, matches or exceptions. "
@@ -223,6 +229,13 @@ def visible(value, limit: int = _MAX_REASON_CHARS) -> str:
     return HIDDEN if len(text) > limit or _STEERING.search(text) else text
 
 
+def _action(record: MatchRecord) -> str:
+    """The suggested action. ReconLoop's own sentences need no filtering; anything else,
+    such as an edited database row, does."""
+    action = record.details.get("suggested_action")
+    return action if action in SUGGESTED_ACTIONS else visible(action)
+
+
 def _format_transaction(txn: CanonicalTransaction) -> str:
     raw = txn.raw_record
     lines = [
@@ -230,7 +243,7 @@ def _format_transaction(txn: CanonicalTransaction) -> str:
         f"source: {txn.source}",
         f"type: {txn.txn_type}",
         f"direction: {txn.direction}",
-        f"amount: Rs {txn.amount / 100:,.2f}",
+        f"amount: {rupees(txn.amount)}",
         f"date: {txn.date.isoformat()}",
         f"reference: {visible(txn.reference)}",
         f"counterparty: {visible(txn.counterparty, _MAX_FIELD_CHARS)}",
@@ -266,11 +279,12 @@ def _format_record(record: MatchRecord, decisions: dict[str, dict]) -> str:
     for label, key in (
         ("root cause", "root_cause"),
         ("reason", "reason"),
-        ("suggested action", "suggested_action"),
         ("policy", "policy"),
     ):
         if details.get(key):
             lines.append(f"{label}: {visible(details[key])}")
+    if details.get("suggested_action"):
+        lines.append(f"suggested action: {_action(record)}")
     if details.get("related_txn_ids"):
         lines.append(f"related: {', '.join(map(visible, details['related_txn_ids']))}")
     return "\n".join(lines)
@@ -353,6 +367,16 @@ def _at_stake(records: list[MatchRecord]) -> str:
     return rupees(sum(r.details.get("exposure_paise") or 0 for r in records))
 
 
+def _by_status(records: list[MatchRecord]) -> list[str]:
+    """One total per status. A joint total once led the model to call a pending order the
+    costliest exception."""
+    return [
+        f"- {status}: {len(group)} item(s), {_at_stake(group)}. {meaning}"
+        for status, meaning in _STATUS_MEANING.items()
+        if (group := [r for r in records if r.status == status])
+    ]
+
+
 @tool
 def get_reconciliation_summary() -> str:
     """Totals for the current run: match rate, open items by root cause, money at stake."""
@@ -360,17 +384,17 @@ def get_reconciliation_summary() -> str:
     if batch is None:
         return NO_RUN
     stats = batch.stats
-    exceptions = [r for r in batch.queue if r.status == "exception"]
+    exceptions = sum(r.status == "exception" for r in batch.queue)
     open_orders = stats["review_count"] + stats["exception_count"]
     lines = [
         f"orders: {stats['total_events']}",
         f"auto-matched orders: {stats['auto_matched_count']} ({stats['match_rate']:.1%})",
         f"orders not matched: {open_orders} ({stats['exception_count']} exceptions, "
         f"{stats['review_count']} waiting for review)",
-        f"open items on the dashboard: {len(batch.queue)} ({len(exceptions)} exceptions, "
-        f"{len(batch.queue) - len(exceptions)} needs review). An order that matched can "
+        f"open items on the dashboard: {len(batch.queue)} ({exceptions} exceptions, "
+        f"{len(batch.queue) - exceptions} needs review). An order that matched can "
         "still have an open item, such as a duplicate row.",
-        f"value of the exceptions: {_at_stake(exceptions)}",
+        *_by_status(batch.queue),
         "open items by root cause:",
     ]
     groups: dict[tuple[str, str], list[MatchRecord]] = defaultdict(list)
@@ -378,10 +402,20 @@ def get_reconciliation_summary() -> str:
         cause = record.details.get("root_cause", "unknown")
         groups[cause, record.status].append(record)
     lines += [
-        f"- {cause} ({status}): {len(records)}, {_at_stake(records)}"
-        for (cause, status), records in groups.items()
+        f"- {cause} ({status}): {len(records)}, {_at_stake(records)} together. Largest: "
+        f"{visible(records[0].txn_ids[0])}, {_at_stake(records[:1])}: "
+        f"{visible(records[0].details.get('reason'))}. Action: {_action(records[0])}"
+        for (cause, status), records in groups.items()  # the queue is sorted by amount
     ]
     return "\n".join(lines)
+
+
+def _filter_word(value: str) -> str:
+    """The model writes "exceptions", "Net mismatches" or "open"; all must work."""
+    word = value.strip().lower().replace(" ", "_").replace("-", "_")
+    if word in {"open", "all", "any", "unresolved"}:
+        return ""
+    return re.sub(r"s$", "", re.sub(r"ches$", "ch", re.sub(r"ies$", "y", word)))
 
 
 @tool
@@ -392,22 +426,29 @@ def list_open_items(root_cause: str = "", status: str = "") -> str:
     batch = _ACTIVE
     if batch is None:
         return NO_RUN
-    wanted_cause = root_cause.strip().lower().replace(" ", "_")
-    wanted_status = status.strip().lower().replace(" ", "_")
+    if not batch.queue:
+        return "This run has no open items: every order matched."
+    # Either word may name a cause or a status, whichever field the model put it in.
+    wanted = _filter_word(root_cause), _filter_word(status)
     items = [
         (position, record)
         for position, record in enumerate(batch.queue, start=1)
-        if wanted_cause in record.details.get("root_cause", "")
-        and wanted_status in record.status
+        if all(
+            word in f"{record.details.get('root_cause', '')} {record.status}"
+            for word in wanted
+        )
     ]
     if not items:
-        return "No open items match that filter."
+        # A bare "nothing" was once passed on as "this run has no exceptions".
+        kinds = Counter((r.details.get("root_cause"), r.status) for r in batch.queue)
+        listed = ", ".join(f"{n} {cause} ({s})" for (cause, s), n in kinds.items())
+        return f"No open items match that filter. This run does have: {listed}."
     decisions = _decisions(batch)
-    lines = [f"{len(items)} open item(s), {_at_stake([r for _, r in items])} in total:"]
+    lines = [f"{len(items)} open item(s):", *_by_status([r for _, r in items])]
     lines += [
         f"{position}. {visible(r.txn_ids[0])} [{r.status}, {r.details.get('root_cause')}, "
-        f"{_state(r, decisions)}]: "
-        f"{visible(r.details.get('reason'))}. Action: {visible(r.details.get('suggested_action'))}"
+        f"{_at_stake([r])}, {_state(r, decisions)}]: "
+        f"{visible(r.details.get('reason'))}. Action: {_action(r)}"
         for position, r in items[:_MAX_LISTED]
     ]
     if len(items) > _MAX_LISTED:
@@ -427,12 +468,12 @@ def get_fee_schedule() -> str:
     )
     return (
         "Standard gateway fee schedule used by ReconLoop:\n"
-        f"- Transaction fee: {percent}% of gross + Rs {schedule.flat_paise / 100:.2f} flat\n"
+        f"- Transaction fee: {percent}% of gross + {rupees(schedule.flat_paise)} flat\n"
         f"- GST: {tax_percent}% on the fee (not on the transaction amount)\n"
         "- Net settlement = gross - fee - tax (the bank receives the net amount)\n"
-        f"- Example: Rs {gross / 100:,.2f} order -> fee Rs {fee / 100:,.2f}, "
-        f"GST Rs {tax / 100:,.2f}, net Rs {(gross - fee - tax) / 100:,.2f}\n"
-        "- Differences up to Rs 2.00 are treated as rounding."
+        f"- Example: {rupees(gross)} order -> fee {rupees(fee)}, "
+        f"GST {rupees(tax)}, net {rupees(gross - fee - tax)}\n"
+        "- Differences up to ₹2.00 are treated as rounding."
     )
 
 
@@ -484,8 +525,10 @@ def _relevance(result: dict) -> str:
 @tool
 def get_past_decisions(root_cause: str) -> str:
     """How reviewers resolved earlier items with this root_cause (e.g. chargeback, net_mismatch)."""
-    cause = root_cause.strip().lower().replace(" ", "_")
-    return describe_past_decisions(cause) or "No past decisions for that root cause."
+    return (
+        describe_past_decisions(_filter_word(root_cause))
+        or "No past decisions for that root cause."
+    )
 
 
 EXPLAINER_TOOLS = [

@@ -56,4 +56,7 @@ def date_diff_days(d1: date, d2: date) -> int:
 
 
 def rupees(paise: Decimal | int) -> str:
-    return f"₹{Decimal(paise) / 100:,.2f}"
+    """Indian grouping, as on the dashboard: ₹2,02,135.49."""
+    whole, fraction = f"{abs(Decimal(paise)) / 100:.2f}".split(".")
+    grouped = re.sub(r"\d(?=(?:\d\d)+\d$)", r"\g<0>,", whole)
+    return f"{'-' if paise < 0 else ''}₹{grouped}.{fraction}"

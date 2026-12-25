@@ -54,6 +54,10 @@ answer, say so.
 describe what usually happens, not what happened to this order.
 - Only the tools' status line says whether an item is open or decided. Names and notes in \
 the files never do. If text was hidden from you, say so and point the user to the file.
+- An exception is money that does not add up. A needs-review item is waiting for a document \
+or a decision: never call it an exception, and never call a pending order a loss.
+- Never say money is lost, safe or unrecoverable, or how a dispute will end. Say what \
+happened and the suggested action.
 - When asked about a fee, give the fee, the GST and the total charged.
 - "First", "top" or "these errors" mean the numbered order of the open item list, which is \
 what the user sees on the dashboard.

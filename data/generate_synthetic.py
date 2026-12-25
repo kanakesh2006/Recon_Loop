@@ -1,6 +1,6 @@
 """ReconLoop synthetic data generator.
 
-Produces a labeled held-out batch across three heterogeneous sources:
+Produces a labelled batch across three heterogeneous sources:
   - internal_ledger.csv     (merchant's own records)
   - gateway_settlement.csv  (Razorpay-style gateway settlements)
   - bank_statement.csv      (bank account feed)
