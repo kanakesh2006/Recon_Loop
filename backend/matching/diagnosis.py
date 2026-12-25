@@ -170,7 +170,7 @@ class Diagnoser:
             return Diagnosis(
                 "unidentified_bank_entry",
                 f"bank {entry.direction} of {rupees(entry.amount)} on {entry.date} "
-                f'("{entry.counterparty}") has no settlement with a matching UTR',
+                f'("{entry.counterparty[:60]}") has no settlement with a matching UTR',
                 int(entry.amount),
             )
         if not bank:

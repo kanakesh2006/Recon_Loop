@@ -26,7 +26,9 @@ def get_repository() -> RunRepository:
     with _lock:
         if _repository is None:
             _repository = RunRepository()
-            tools.set_decision_source(_repository.past_decisions)
+            tools.set_decision_source(
+                _repository.past_decisions, _repository.run_decisions
+            )
         return _repository
 
 

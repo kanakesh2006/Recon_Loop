@@ -30,3 +30,4 @@ def _no_run_loaded():
     from backend.agents import tools
 
     tools.restore_batch(None)
+    tools.set_decision_source(lambda causes: [])

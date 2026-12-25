@@ -177,6 +177,16 @@ def test_known_ids_pass_and_invented_ones_are_flagged(one_order):
     assert check_reply(echoed, "where is order_zz99zz99?") == echoed
 
 
+def test_an_open_item_cannot_be_called_done():
+    record = build_match_record(["led_order_ab12cd34"], "exact", 0.4, "r", "exception")
+    tools.set_stored_run({"run_id": "run-1"}, [record])
+    claim = "This chargeback has already been approved, so no action is required."
+    checked = check_reply(claim, "What about order_ab12cd34?")
+    assert "led_order_ab12cd34 is still open" in checked
+    honest = "order_ab12cd34 has not been approved. Use the Resolve button."
+    assert check_reply(honest, "is it approved?") == honest
+
+
 def test_tool_names_are_replaced_with_plain_words():
     reply = check_reply("Ask `get_past_decisions` or list_open_items(status='x').", "")
     assert reply == "Ask past reviewer decisions or open item list."

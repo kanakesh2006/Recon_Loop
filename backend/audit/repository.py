@@ -170,6 +170,28 @@ class RunRepository:
             newest.setdefault(decision["match_id"], decision)
         return list(newest.values())
 
+    def run_decisions(self, run_id: str) -> dict[str, dict]:
+        """The latest decision on each item of a run, by match_id."""
+        with self._lock:
+            found = {
+                match_id: decision
+                for match_id, decision in self._resolutions.items()
+                if decision["run_id"] == run_id
+            }
+        if self.audit.client:
+            try:
+                response = self._query(
+                    lambda c: c.table("resolution_log")
+                    .select("*")
+                    .eq("run_id", run_id)
+                    .order("resolved_at", desc=True)
+                    .limit(_PAGE)
+                )
+                found |= {row["match_id"]: row for row in reversed(response.data or [])}
+            except StoreUnavailable:
+                pass  # decisions made on this server are still known
+        return found
+
     def _latest(self) -> tuple[dict, str]:
         """Latest run and its source. An unaudited local run outranks older remote ones."""
         with self._lock:

@@ -1,3 +1,5 @@
+import time
+
 import httpx
 import pytest
 from fakes import FakeSupabase
@@ -269,3 +271,15 @@ def test_a_stored_run_can_be_read_back(monkeypatch):
     saved = repository.save(_result())
     records = repository.records(saved["run_id"])
     assert sorted(r.txn_ids[0] for r in records) == ["led_a", "led_b", "led_c"]
+
+
+@pytest.mark.parametrize("client", [FakeSupabase(), None], ids=["supabase", "offline"])
+def test_the_latest_decision_on_each_item_of_a_run(client):
+    repository = _repository(client)
+    run_id = repository.save(_result())["run_id"]
+    match_id = repository.queue(limit=1)["exceptions"][0]["match_id"]
+    repository.resolve(match_id, "escalated", "", "a")
+    time.sleep(0.05)  # Windows' clock moves in steps of up to 16 ms
+    repository.resolve(match_id, "approved", "", "a")
+    assert repository.run_decisions(run_id)[match_id]["action"] == "approved"
+    assert repository.run_decisions("another-run") == {}

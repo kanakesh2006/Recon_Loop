@@ -21,7 +21,7 @@ from backend.agents.llm import (
 from backend.agents.tools import (
     EXPLAINER_TOOLS,
     describe_past_decisions,
-    printable,
+    visible,
 )
 from backend.config import max_llm_explanations
 from backend.matching.diagnosis import rule_based_explanation
@@ -86,7 +86,7 @@ class ExceptionExplainer:
     def _build_prompt(record: MatchRecord) -> str:
         details = record.details or {}
         detail_lines = "\n".join(
-            f"- {key}: {printable(value)}" for key, value in details.items()
+            f"- {key}: {visible(value)}" for key, value in details.items()
         )
         if not detail_lines:
             detail_lines = "- (none recorded)"
@@ -101,7 +101,7 @@ class ExceptionExplainer:
             f"Rule fired: {record.rule_or_model}\n"
             f"Match stage: {record.match_stage}\n"
             f"Confidence: {record.confidence_score:.2f}\n"
-            f"Involved transactions: {', '.join(record.txn_ids)}\n"
+            f"Involved transactions: {', '.join(map(visible, record.txn_ids))}\n"
             f"Matcher details (amounts ending in _paise are in paise, Rs 1 = 100):\n"
             f"{detail_lines}\n\n{precedent}"
             "Retrieve policy and transaction evidence with the tools, then explain "

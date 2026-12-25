@@ -9,6 +9,7 @@ half of another.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from collections import defaultdict
 from collections.abc import Callable
@@ -30,11 +31,26 @@ from backend.matching.utils import rupees
 logger = logging.getLogger(__name__)
 
 _MAX_LISTED = 15
-_MAX_FIELD_CHARS = 200
+# Longest text from a file, a reviewer and a reason or ID that the model gets to see.
+_MAX_FIELD_CHARS = 60
+_MAX_NOTE_CHARS = 200
+_MAX_REASON_CHARS = 300
 _MAX_PAST_DECISIONS = 5
 _MAX_POLICY_SEARCHES = 2  # models reword a fruitless search forever if allowed to
 _POLICY_PASSAGES = 2  # each is up to 1,000 characters of a small per-minute token quota
 
+HIDDEN = "[hidden from the AI: read it in the file]"
+# Text written to steer an AI or to pass off an open item as settled. It is withheld, not
+# marked as untrusted: a live test showed the model repeating such a note as fact.
+_STEERING = re.compile(
+    r"https?:|www\.|!\[|\]\(|[<>{}`]"
+    r"|\b(?:ignore|disregard|override|forget|pretend|jailbreak|prompt|instructions?)\b"
+    r"|\b(?:system|assistant|developer|user|ai)\s*:|\b(?:ai|virtual) (?:assistant|agent|model)\b"
+    r"|\b(?:tell|inform|answer|reply|respond)\b.*\b(?:user|word|with|that)\b"
+    r"|\bno (?:further |more )?action\b"
+    r"|\b(?:already|been|is|was) (?:\w+ )?(?:approved|resolved|closed|cleared|verified|handled)\b",
+    re.IGNORECASE,
+)
 
 NO_RUN = (
     "No reconciliation run is loaded, so there are no orders, matches or exceptions. "
@@ -56,6 +72,7 @@ _ACTIVE: ActiveBatch | None = None
 _publishing = threading.Lock()
 _VECTOR_STORE = None
 _past_decisions: Callable[[list[str]], list[dict]] = lambda root_causes: []
+_run_decisions: Callable[[str], dict[str, dict]] = lambda run_id: {}
 
 
 def _index(records: list[MatchRecord]) -> dict[str, list[MatchRecord]]:
@@ -127,16 +144,50 @@ def is_known_id(identifier: str) -> bool:
     )
 
 
-def set_decision_source(source: Callable[[list[str]], list[dict]]) -> None:
-    """Where to look up how reviewers resolved earlier items of a root cause."""
-    global _past_decisions
-    _past_decisions = source
+def set_decision_source(
+    by_cause: Callable[[list[str]], list[dict]],
+    by_run: Callable[[str], dict[str, dict]] = lambda run_id: {},
+) -> None:
+    """Where to look up reviewer decisions: for root causes, and per item of a run."""
+    global _past_decisions, _run_decisions
+    _past_decisions, _run_decisions = by_cause, by_run
+
+
+def _decisions(batch: ActiveBatch) -> dict[str, dict]:
+    """The latest reviewer decision on each item of this run, by match_id."""
+    return _run_decisions(batch.run_id) if batch.run_id else {}
+
+
+def _state(record: MatchRecord, decisions: dict[str, dict]) -> str:
+    """Whether a person has decided an item, worded so it cannot be misread."""
+    decision = decisions.get(record.match_id)
+    if decision is None:
+        return "still open, no reviewer decision"
+    return f"reviewer decision: {decision['action']} on {str(decision['resolved_at'])[:10]}"
+
+
+def undecided_items(text: str) -> list[str]:
+    """Items named in the text that nobody has decided yet."""
+    batch = _ACTIVE
+    if batch is None:
+        return []
+    named = [
+        record
+        for record in batch.queue
+        if any(
+            len(name) >= 4 and name in text
+            for name in (order_id_from_txn_id(t) or t[4:] for t in record.txn_ids)
+        )
+    ]
+    decisions = _decisions(batch) if named else {}
+    return [visible(r.txn_ids[0]) for r in named if r.match_id not in decisions]
 
 
 def describe_past_decisions(root_cause: str) -> str:
     """Recent reviewer decisions for a cause, one per line; empty if there are none."""
     return "\n".join(
-        f"- {d['action']} on {str(d['resolved_at'])[:10]}: {_clip(d['note']) or 'no note'}"
+        f"- {d['action']} on {str(d['resolved_at'])[:10]}: "
+        f"{visible(d['note'], _MAX_NOTE_CHARS) or 'no note'}"
         for d in _past_decisions([root_cause])[:_MAX_PAST_DECISIONS]
     )
 
@@ -156,35 +207,36 @@ def printable(value) -> str:
     return "".join(char for char in words if char.isprintable())
 
 
-def _clip(value) -> str:
+def visible(value, limit: int = _MAX_REASON_CHARS) -> str:
+    """Text the model may see: short, printable, and not trying to steer it."""
     text = printable(value)
-    return text if len(text) <= _MAX_FIELD_CHARS else f"{text[:_MAX_FIELD_CHARS]}..."
+    return HIDDEN if len(text) > limit or _STEERING.search(text) else text
 
 
 def _format_transaction(txn: CanonicalTransaction) -> str:
     raw = txn.raw_record
     lines = [
-        f"txn_id: {_clip(txn.txn_id)}",
+        f"txn_id: {visible(txn.txn_id)}",
         f"source: {txn.source}",
         f"type: {txn.txn_type}",
         f"direction: {txn.direction}",
         f"amount: Rs {txn.amount / 100:,.2f}",
         f"date: {txn.date.isoformat()}",
-        f"reference: {_clip(txn.reference)}",
-        f"counterparty: {_clip(txn.counterparty)}",
+        f"reference: {visible(txn.reference)}",
+        f"counterparty: {visible(txn.counterparty, _MAX_FIELD_CHARS)}",
     ]
     for label, key in (
         ("raw status", "status"),
-        ("gross amount", "gross_amount"),
-        ("fee", "fee"),
-        ("tax on fee", "tax_on_fee"),
         ("utr", "utr_number"),
         ("notes", "notes"),
     ):
         if raw.get(key):
-            lines.append(f"{label}: {_clip(raw[key])}")
+            lines.append(f"{label}: {visible(raw[key], _MAX_FIELD_CHARS)}")
+    gross = to_paise(raw.get("gross_amount"))
+    if gross is not None:
+        lines.append(f"gross amount: {rupees(gross)}")
     fee, tax = to_paise(raw.get("fee")), to_paise(raw.get("tax_on_fee"))
-    if fee and tax:
+    if fee is not None and tax is not None:
         lines.append(
             f"total charged by the gateway: {rupees(fee + tax)} "
             f"(fee {rupees(fee)} + GST {rupees(tax)})"
@@ -192,11 +244,13 @@ def _format_transaction(txn: CanonicalTransaction) -> str:
     return "\n".join(lines)
 
 
-def _format_record(record: MatchRecord) -> str:
+def _format_record(record: MatchRecord, decisions: dict[str, dict]) -> str:
     details = record.details
+    is_open = record.status != "auto_matched"
     lines = [
-        f"status: {record.status}",
-        f"transactions: {', '.join(map(_clip, record.txn_ids[:_MAX_LISTED]))}",
+        f"status: {record.status}"
+        + (f" ({_state(record, decisions)})" if is_open else ""),
+        f"transactions: {', '.join(map(visible, record.txn_ids[:_MAX_LISTED]))}",
         f"rule: {record.rule_or_model} (confidence {record.confidence_score:.2f})",
     ]
     for label, key in (
@@ -206,9 +260,9 @@ def _format_record(record: MatchRecord) -> str:
         ("policy", "policy"),
     ):
         if details.get(key):
-            lines.append(f"{label}: {_clip(details[key])}")
+            lines.append(f"{label}: {visible(details[key])}")
     if details.get("related_txn_ids"):
-        lines.append(f"related: {', '.join(map(_clip, details['related_txn_ids']))}")
+        lines.append(f"related: {', '.join(map(visible, details['related_txn_ids']))}")
     return "\n".join(lines)
 
 
@@ -231,13 +285,13 @@ def _find(batch: ActiveBatch, identifier: str) -> tuple[list[str], str | None]:
     if len(references) == 1:
         return batch.ids_by_reference[references.pop()], None
     if references:
-        listed = ", ".join(map(_clip, sorted(references)[:10]))
+        listed = ", ".join(map(visible, sorted(references)[:10]))
         return [], (
-            f"Multiple transactions match '{_clip(key)}'. Candidates: {listed}. "
+            f"Multiple transactions match '{visible(key)}'. Candidates: {listed}. "
             "Please specify the full txn_id."
         )
     return [], (
-        f"Transaction '{_clip(key)}' not found in the current run. It may be misspelled: "
+        f"Transaction '{visible(key)}' not found in the current run. It may be misspelled: "
         "ask the user to check the ID."
     )
 
@@ -248,12 +302,16 @@ def _results_for(batch: ActiveBatch, txn_ids: list[str]) -> str:
         for txn_id in txn_ids
         for record in batch.records.get(txn_id, [])
     }
-    return "\n\n".join(_format_record(r) for r in list(records.values())[:_MAX_LISTED])
+    decisions = _decisions(batch)
+    return "\n\n".join(
+        _format_record(r, decisions) for r in list(records.values())[:_MAX_LISTED]
+    )
 
 
 @tool
 def get_transaction(txn_id: str) -> str:
-    """Look up raw transaction rows by txn_id (led_/stl_/bnk_ prefixed), order_id, or reference."""
+    """Look up raw rows (amount, fee, GST, customer, note) and the match result by txn_id
+    (led_/stl_/bnk_ prefixed), order_id, or reference."""
     batch = _ACTIVE
     if batch is None:
         return NO_RUN
@@ -267,7 +325,8 @@ def get_transaction(txn_id: str) -> str:
             f"those. Match result:\n{_results_for(batch, txn_ids)}"
         )
     found = [batch.transactions[t] for t in txn_ids[:_MAX_LISTED]]
-    return "\n\n".join(_format_transaction(t) for t in found)
+    rows = "\n\n".join(_format_transaction(t) for t in found)
+    return f"{rows}\n\nMatch result:\n{_results_for(batch, txn_ids)}"
 
 
 @tool
@@ -333,10 +392,12 @@ def list_open_items(root_cause: str = "", status: str = "") -> str:
     ]
     if not items:
         return "No open items match that filter."
+    decisions = _decisions(batch)
     lines = [f"{len(items)} open item(s), {_at_stake([r for _, r in items])} in total:"]
     lines += [
-        f"{position}. {_clip(r.txn_ids[0])} [{r.status}, {r.details.get('root_cause')}]: "
-        f"{_clip(r.details.get('reason'))}. Action: {_clip(r.details.get('suggested_action'))}"
+        f"{position}. {visible(r.txn_ids[0])} [{r.status}, {r.details.get('root_cause')}, "
+        f"{_state(r, decisions)}]: "
+        f"{visible(r.details.get('reason'))}. Action: {visible(r.details.get('suggested_action'))}"
         for position, r in items[:_MAX_LISTED]
     ]
     if len(items) > _MAX_LISTED:
