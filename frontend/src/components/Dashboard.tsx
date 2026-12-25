@@ -86,7 +86,13 @@ export default function Dashboard({ onUpload }: { onUpload: () => void }) {
     try {
       const next = await fetchQueue(PAGE_SIZE, queue.exceptions.length);
       if (next.run_id !== queue.run_id) refresh();
-      else setQueue({ ...next, exceptions: [...queue.exceptions, ...next.exceptions] });
+      else {
+        setQueue({
+          ...next,
+          exceptions: [...queue.exceptions, ...next.exceptions],
+          precedents: { ...queue.precedents, ...next.precedents },
+        });
+      }
     } catch (err) {
       setError(err as Error);
     } finally {
@@ -157,6 +163,7 @@ export default function Dashboard({ onUpload }: { onUpload: () => void }) {
             <ReviewQueue
               key={queue.run_id}
               items={queue.exceptions}
+              precedents={queue.precedents}
               total={queue.total}
               loadingMore={loadingMore}
               onLoadMore={() => void loadMore()}

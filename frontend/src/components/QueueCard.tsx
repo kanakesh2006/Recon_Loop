@@ -1,15 +1,16 @@
 import { useState } from "react";
-import type { QueueItem, Resolution } from "../api";
+import type { Precedent, QueueItem, Resolution } from "../api";
 import { formatDateTime, formatPercent, formatRupees, humanize } from "../format";
 import ResolveForm from "./ResolveForm";
 
 interface QueueCardProps {
   item: QueueItem;
+  precedent?: Precedent;
   onResolved: (resolution: Resolution) => void;
   onAsk: (question: string) => void;
 }
 
-export default function QueueCard({ item, onResolved, onAsk }: QueueCardProps) {
+export default function QueueCard({ item, precedent, onResolved, onAsk }: QueueCardProps) {
   const [resolving, setResolving] = useState(false);
   const { details, resolution } = item;
   const isException = item.status === "exception";
@@ -45,12 +46,22 @@ export default function QueueCard({ item, onResolved, onAsk }: QueueCardProps) {
           {resolution.resolved_by && ` by ${resolution.resolved_by}`},{" "}
           {formatDateTime(resolution.resolved_at)}
           {resolution.note && `: ${resolution.note}`}
+          {!resolution.persisted && " (not saved to the audit log)"}
+        </p>
+      )}
+
+      {!resolution && precedent && (
+        <p className="mt-3 text-sm text-muted">
+          Reviewers chose <strong>{humanize(precedent.action).toLowerCase()}</strong> for{" "}
+          {precedent.count} of {precedent.total} earlier items like this
+          {precedent.note && `. Latest note: ${precedent.note}`}
         </p>
       )}
 
       {resolving ? (
         <ResolveForm
           matchId={item.match_id}
+          suggested={resolution?.action ?? precedent?.action}
           onCancel={() => setResolving(false)}
           onResolved={(saved) => {
             setResolving(false);

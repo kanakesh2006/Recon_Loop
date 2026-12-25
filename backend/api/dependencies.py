@@ -6,7 +6,11 @@ import logging
 import threading
 
 from backend.agents.copilot import CopilotSession
-from backend.agents.tools import has_active_batch, set_active_result
+from backend.agents.tools import (
+    has_active_batch,
+    set_active_result,
+    set_decision_source,
+)
 from backend.api.jobs import SAMPLES_DIR, JobStore, run_files
 from backend.audit.repository import RunRepository
 
@@ -23,6 +27,7 @@ def get_repository() -> RunRepository:
     with _lock:
         if _repository is None:
             _repository = RunRepository()
+            set_decision_source(_repository.past_decisions)
         return _repository
 
 

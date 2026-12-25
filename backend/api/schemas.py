@@ -37,6 +37,7 @@ class Resolution(BaseModel):
     note: str = ""
     resolved_by: str = ""
     resolved_at: str
+    persisted: bool = True  # rows read back from the database are
 
 
 class QueueItem(BaseModel):
@@ -52,8 +53,18 @@ class QueueItem(BaseModel):
     resolution: Resolution | None = None
 
 
+class Precedent(BaseModel):
+    """What reviewers usually decided for a root cause."""
+
+    action: ResolutionAction
+    count: int
+    total: int
+    note: str
+
+
 class QueueResponse(BaseModel):
     exceptions: list[QueueItem]
+    precedents: dict[str, Precedent]
     total: int
     run_id: str
     source: DataSource
@@ -67,7 +78,6 @@ class ResolveRequest(BaseModel):
 
 class ResolveResponse(Resolution):
     match_id: str
-    persisted: bool
 
 
 class ChatRequest(BaseModel):

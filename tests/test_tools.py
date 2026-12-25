@@ -5,6 +5,7 @@ from factories import bank_txn, ledger_txn, settlement_txn
 from langchain_core.messages import HumanMessage, ToolMessage
 
 from backend.agents import tools
+from backend.agents.explainer import ExceptionExplainer
 from backend.agents.policy_search import search_policy_files
 from backend.agents.tools import (
     get_fee_schedule,
@@ -12,6 +13,7 @@ from backend.agents.tools import (
     search_policy_docs,
     set_active_result,
 )
+from backend.matching.match_record import build_match_record
 from backend.matching.pipeline import MatchingResult, run_matching_pipeline
 
 
@@ -19,6 +21,7 @@ from backend.matching.pipeline import MatchingResult, run_matching_pipeline
 def _isolated_state(monkeypatch):
     monkeypatch.setattr(tools, "_ACTIVE", tools.ActiveBatch())
     monkeypatch.setattr(tools, "_VECTOR_STORE", None)
+    monkeypatch.setattr(tools, "_past_decisions", lambda root_causes: [])
 
 
 def _publish(transactions):
@@ -191,3 +194,24 @@ def test_summary_and_filtered_list(tmp_path):
 def test_result_tools_say_so_when_nothing_is_loaded():
     for item in (tools.get_reconciliation_summary, tools.list_open_items):
         assert "No reconciliation results" in item.invoke({})
+
+
+def test_past_decisions_reach_the_copilot_and_the_explainer():
+    decision = {
+        "action": "corrected",
+        "resolved_at": "2026-08-01T10:00",
+        "note": "Booked",
+    }
+    asked = tools.get_past_decisions
+    assert "No past decisions" in asked.invoke({"root_cause": "chargeback"})
+
+    tools.set_decision_source(
+        lambda causes: [decision] if "chargeback" in causes else []
+    )
+
+    line = "- corrected on 2026-08-01: Booked"
+    assert asked.invoke({"root_cause": "Chargeback"}) == line
+    record = build_match_record(
+        ["led_1"], "unmatched", 0.0, "r", "exception", {"root_cause": "chargeback"}
+    )
+    assert line in ExceptionExplainer._build_prompt(record)

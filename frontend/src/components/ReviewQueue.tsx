@@ -1,11 +1,12 @@
 import { useState } from "react";
-import type { QueueItem, Resolution } from "../api";
+import type { Queue, QueueItem, Resolution } from "../api";
 import { humanize } from "../format";
 import Notice from "./Notice";
 import QueueCard from "./QueueCard";
 
 interface ReviewQueueProps {
   items: QueueItem[];
+  precedents: Queue["precedents"];
   total: number;
   loadingMore: boolean;
   onLoadMore: () => void;
@@ -17,6 +18,7 @@ const causeOf = (item: QueueItem) => item.details.root_cause ?? item.rule_or_mod
 
 export default function ReviewQueue({
   items,
+  precedents,
   total,
   loadingMore,
   onLoadMore,
@@ -92,6 +94,7 @@ export default function ReviewQueue({
         <QueueCard
           key={item.match_id}
           item={item}
+          precedent={precedents[causeOf(item)]}
           onAsk={onAsk}
           onResolved={(resolution) => onResolved(item.match_id, resolution)}
         />

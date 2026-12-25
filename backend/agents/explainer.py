@@ -18,6 +18,7 @@ from backend.agents.llm import (
     build_llm,
     invoke_with_retry,
 )
+from backend.agents.tools import EXPLAINER_TOOLS, describe_past_decisions
 from backend.config import max_llm_explanations
 from backend.matching.diagnosis import rule_based_explanation
 from backend.matching.match_record import MatchRecord
@@ -68,8 +69,6 @@ class ExceptionExplainer:
         try:
             from langgraph.prebuilt import create_react_agent
 
-            from backend.agents.tools import EXPLAINER_TOOLS
-
             return create_react_agent(llm, EXPLAINER_TOOLS, prompt=SYSTEM_PROMPT)
         except Exception as exc:
             logger.warning("Explainer agent initialization failed: %s", exc)
@@ -85,6 +84,12 @@ class ExceptionExplainer:
         detail_lines = "\n".join(f"- {key}: {value}" for key, value in details.items())
         if not detail_lines:
             detail_lines = "- (none recorded)"
+        decisions = describe_past_decisions(details.get("root_cause", ""))
+        precedent = (
+            f"How reviewers resolved similar items before:\n{decisions}\n\n"
+            if decisions
+            else ""
+        )
         return (
             "Explain this reconciliation exception for a finance-ops user.\n\n"
             f"Rule fired: {record.rule_or_model}\n"
@@ -92,7 +97,7 @@ class ExceptionExplainer:
             f"Confidence: {record.confidence_score:.2f}\n"
             f"Involved transactions: {', '.join(record.txn_ids)}\n"
             f"Matcher details (amounts ending in _paise are in paise, Rs 1 = 100):\n"
-            f"{detail_lines}\n\n"
+            f"{detail_lines}\n\n{precedent}"
             "Retrieve policy and transaction evidence with the tools, then explain "
             "why this break occurred, suggest a resolution, and cite your sources."
         )

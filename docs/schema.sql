@@ -40,16 +40,21 @@ CREATE TABLE IF NOT EXISTS resolution_log (
     resolution_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     match_id UUID NOT NULL REFERENCES audit_log(match_id),
     run_id UUID REFERENCES recon_runs(run_id),
+    root_cause TEXT NOT NULL DEFAULT '',
     action TEXT NOT NULL CHECK (action IN ('approved', 'corrected', 'written_off', 'escalated')),
     note TEXT NOT NULL DEFAULT '',
     resolved_by TEXT NOT NULL DEFAULT '',
     resolved_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- For databases created before decisions recorded their root cause.
+ALTER TABLE resolution_log ADD COLUMN IF NOT EXISTS root_cause TEXT NOT NULL DEFAULT '';
+
 CREATE INDEX IF NOT EXISTS idx_recon_runs_created_at ON recon_runs (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_log_run_status ON audit_log (run_id, status);
 CREATE INDEX IF NOT EXISTS idx_audit_log_txn_ids ON audit_log USING GIN (txn_ids);
 CREATE INDEX IF NOT EXISTS idx_resolution_log_match_id ON resolution_log (match_id, resolved_at);
+CREATE INDEX IF NOT EXISTS idx_resolution_log_root_cause ON resolution_log (root_cause, resolved_at DESC);
 -- Superseded by idx_audit_log_run_status.
 DROP INDEX IF EXISTS idx_audit_log_run_id;
 DROP INDEX IF EXISTS idx_audit_log_status;

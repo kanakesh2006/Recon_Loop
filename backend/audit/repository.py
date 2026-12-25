@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from collections import Counter, deque
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Literal
 from uuid import uuid4
@@ -20,6 +22,7 @@ from backend.matching.pipeline import MatchingResult
 logger = logging.getLogger(__name__)
 
 OPEN_STATUSES = ("exception", "needs_review")
+_MAX_PAST_DECISIONS = 200
 ResolutionAction = Literal["approved", "corrected", "written_off", "escalated"]
 
 
@@ -39,6 +42,7 @@ class RunRepository:
         self._rows: list[dict] = []
         self._run_is_audited = False
         self._resolutions: dict[str, dict] = {}
+        self._unsaved_decisions: deque[dict] = deque(maxlen=_MAX_PAST_DECISIONS)
 
     # ------------------------------------------------------------------ writes
 
@@ -72,6 +76,7 @@ class RunRepository:
         resolution = {
             "match_id": match_id,
             "run_id": row.get("run_id"),
+            "root_cause": _details(row).get("root_cause", ""),
             "action": action,
             "note": note,
             "resolved_by": resolved_by,
@@ -82,9 +87,12 @@ class RunRepository:
             raise StoreUnavailable(
                 "The decision could not be written to the audit log."
             )
+        resolution = {**resolution, "persisted": persisted}
         with self._lock:
             self._resolutions[match_id] = resolution
-        return {**resolution, "persisted": persisted}
+            if not persisted:
+                self._unsaved_decisions.append(resolution)
+        return resolution
 
     # ------------------------------------------------------------------- reads
 
@@ -102,12 +110,38 @@ class RunRepository:
         else:
             rows, total = self._remote_queue(run["run_id"], limit, offset)
             resolutions |= self._remote_resolutions([row["match_id"] for row in rows])
+        items = [_present(row, resolutions) for row in rows]
+        causes = {item["details"].get("root_cause") for item in items} - {None, ""}
         return {
-            "exceptions": [_present(row, resolutions) for row in rows],
+            "exceptions": items,
+            "precedents": _summarize(self.past_decisions(causes)),
             "total": total,
             "run_id": run["run_id"],
             "source": source,
         }
+
+    def past_decisions(self, root_causes: Iterable[str]) -> list[dict]:
+        """Newest decision for each item with one of these causes, across all runs."""
+        causes = set(root_causes)
+        with self._lock:
+            found = [d for d in self._unsaved_decisions if d["root_cause"] in causes]
+        if causes and self.audit.client:
+            try:
+                response = self._query(
+                    lambda c: c.table("resolution_log")
+                    .select("*")
+                    .in_("root_cause", sorted(causes))
+                    .order("resolved_at", desc=True)
+                    .limit(_MAX_PAST_DECISIONS)
+                )
+                found += response.data or []
+            except StoreUnavailable:
+                pass  # precedents are a convenience; the queue works without them
+        found.sort(key=lambda decision: str(decision["resolved_at"]), reverse=True)
+        newest: dict[str, dict] = {}
+        for decision in found:
+            newest.setdefault(decision["match_id"], decision)
+        return list(newest.values())
 
     def _latest(self) -> tuple[dict, str]:
         """Latest run and its source. An unaudited local run outranks older remote ones."""
@@ -188,7 +222,7 @@ class RunRepository:
             return local, "supabase" if self._run_is_audited else "memory"
         response = self._query(
             lambda c: c.table("audit_log")
-            .select("match_id,run_id,status")
+            .select("match_id,run_id,status,details")
             .eq("match_id", match_id)
             .in_("status", list(OPEN_STATUSES))
             .limit(1)
@@ -198,14 +232,37 @@ class RunRepository:
         return response.data[0], "supabase"
 
 
-def _present(row: dict, resolutions: dict[str, dict]) -> dict:
-    """Shape a stored row for the API, tolerating rows written by older versions."""
+def _details(row: dict) -> dict:
+    """Older versions stored details as a JSON string inside the JSONB column."""
     details = row.get("details") or {}
     if isinstance(details, str):
         try:
             details = json.loads(details)
         except json.JSONDecodeError:
             details = {}
+    return details
+
+
+def _summarize(decisions: list[dict]) -> dict[str, dict]:
+    """Per root cause: the most common action, how common, and its latest note."""
+    by_cause: dict[str, list[dict]] = {}
+    for decision in decisions:
+        by_cause.setdefault(decision["root_cause"], []).append(decision)
+    precedents = {}
+    for cause, made in by_cause.items():
+        action, count = Counter(d["action"] for d in made).most_common(1)[0]
+        notes = (d["note"] for d in made if d["action"] == action and d["note"])
+        precedents[cause] = {
+            "action": action,
+            "count": count,
+            "total": len(made),
+            "note": next(notes, ""),
+        }
+    return precedents
+
+
+def _present(row: dict, resolutions: dict[str, dict]) -> dict:
+    details = _details(row)
     return {
         **row,
         "details": details,

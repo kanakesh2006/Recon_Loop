@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Annotated
 
@@ -26,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 _MAX_LISTED = 15
 _MAX_FIELD_CHARS = 200
+_MAX_PAST_DECISIONS = 5
 _MAX_POLICY_SEARCHES = 2  # models reword a fruitless search forever if allowed to
 _POLICY_PASSAGES = 2  # each is up to 1,000 characters of a small per-minute token quota
 
@@ -40,6 +42,7 @@ class ActiveBatch:
 
 _ACTIVE = ActiveBatch()
 _VECTOR_STORE = None
+_past_decisions: Callable[[list[str]], list[dict]] = lambda root_causes: []
 
 
 def set_active_result(result: MatchingResult) -> None:
@@ -62,6 +65,20 @@ def set_active_result(result: MatchingResult) -> None:
 
 def has_active_batch() -> bool:
     return bool(_ACTIVE.by_id)
+
+
+def set_decision_source(source: Callable[[list[str]], list[dict]]) -> None:
+    """Where to look up how reviewers resolved earlier items of a root cause."""
+    global _past_decisions
+    _past_decisions = source
+
+
+def describe_past_decisions(root_cause: str) -> str:
+    """Recent reviewer decisions for a cause, one per line; empty if there are none."""
+    return "\n".join(
+        f"- {d['action']} on {str(d['resolved_at'])[:10]}: {_clip(d['note']) or 'no note'}"
+        for d in _past_decisions([root_cause])[:_MAX_PAST_DECISIONS]
+    )
 
 
 def get_vector_store():
@@ -294,10 +311,22 @@ def _relevance(result: dict) -> str:
     return "keyword match" if score is None else f"relevance {score:.2f}"
 
 
+@tool
+def get_past_decisions(root_cause: str) -> str:
+    """How reviewers resolved earlier items with this root_cause (e.g. chargeback, net_mismatch)."""
+    cause = root_cause.strip().lower().replace(" ", "_")
+    return describe_past_decisions(cause) or "No past decisions for that root cause."
+
+
 EXPLAINER_TOOLS = [
     get_transaction,
     get_match_result,
     search_policy_docs,
     get_fee_schedule,
 ]
-COPILOT_TOOLS = [*EXPLAINER_TOOLS, get_reconciliation_summary, list_open_items]
+COPILOT_TOOLS = [
+    *EXPLAINER_TOOLS,
+    get_reconciliation_summary,
+    list_open_items,
+    get_past_decisions,
+]

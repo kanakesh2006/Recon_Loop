@@ -115,6 +115,54 @@ def test_resolution_survives_a_database_without_the_resolution_table():
     )
 
 
+def _resolve_run(repository, *decisions):
+    """Save a run of chargebacks and resolve them one by one."""
+    records = [
+        _record(f"led_{i}", root_cause="chargeback") for i in range(len(decisions))
+    ]
+    repository.save(MatchingResult(exceptions=records, stats=STATS))
+    for record, (action, note) in zip(records, decisions):
+        repository.resolve(record.match_id, action, note, "asha")
+
+
+@pytest.mark.parametrize("client", [FakeSupabase(), None], ids=["supabase", "offline"])
+def test_later_runs_show_what_reviewers_usually_decided(client):
+    repository = _repository(client)
+    _resolve_run(
+        repository, ("corrected", "first"), ("written_off", "old"), ("corrected", "")
+    )
+    repository.save(
+        MatchingResult(
+            exceptions=[_record("led_x", root_cause="chargeback"), _record("led_y")],
+            stats=STATS,
+        )
+    )
+
+    assert repository.queue(limit=10)["precedents"] == {
+        "chargeback": {"action": "corrected", "count": 2, "total": 3, "note": "first"}
+    }
+
+
+def test_a_changed_decision_counts_once():
+    client = FakeSupabase()
+    repository = _repository(client)
+    _resolve_run(repository, ("approved", ""))
+    client.tables["resolution_log"][0]["resolved_at"] = "2026-01-01T00:00:00+00:00"
+    match_id = repository.queue(limit=1)["exceptions"][0]["match_id"]
+    repository.resolve(match_id, "escalated", "", "")
+
+    (decision,) = repository.past_decisions(["chargeback"])
+    assert decision["action"] == "escalated"
+
+
+def test_unsaved_decisions_stay_labelled():
+    repository = _repository(None)
+    _resolve_run(repository, ("approved", ""))
+    assert (
+        repository.queue(limit=1)["exceptions"][0]["resolution"]["persisted"] is False
+    )
+
+
 def test_only_open_items_can_be_resolved():
     client = FakeSupabase()
     repository = _repository(client)

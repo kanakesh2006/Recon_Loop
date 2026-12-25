@@ -26,6 +26,15 @@ export interface Resolution {
   note: string;
   resolved_by: string;
   resolved_at: string;
+  persisted: boolean;
+}
+
+/** What reviewers usually decided for a root cause. */
+export interface Precedent {
+  action: ResolutionAction;
+  count: number;
+  total: number;
+  note: string;
 }
 
 export interface QueueItem {
@@ -50,6 +59,7 @@ export interface QueueItem {
 
 export interface Queue {
   exceptions: QueueItem[];
+  precedents: Record<string, Precedent | undefined>;
   total: number;
   run_id: string;
   source: DataSource;
@@ -147,11 +157,7 @@ export const fetchQueue = (limit: number, offset = 0, signal?: AbortSignal) =>
 export const resolveItem = (
   matchId: string,
   body: { action: ResolutionAction; note: string; resolved_by: string },
-) =>
-  postJson<Resolution & { persisted: boolean }>(
-    `/api/exceptions/${encodeURIComponent(matchId)}/resolve`,
-    body,
-  );
+) => postJson<Resolution>(`/api/exceptions/${encodeURIComponent(matchId)}/resolve`, body);
 
 export async function sendChatMessage(message: string, sessionId: string): Promise<string> {
   const { reply } = await postJson<{ reply: string }>("/api/chat", {

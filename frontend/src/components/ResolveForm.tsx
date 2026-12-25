@@ -11,12 +11,18 @@ const NAME_KEY = "reviewer";
 
 interface ResolveFormProps {
   matchId: string;
+  suggested?: ResolutionAction;
   onResolved: (resolution: Resolution) => void;
   onCancel: () => void;
 }
 
-export default function ResolveForm({ matchId, onResolved, onCancel }: ResolveFormProps) {
-  const [action, setAction] = useState<ResolutionAction>("approved");
+export default function ResolveForm({
+  matchId,
+  suggested,
+  onResolved,
+  onCancel,
+}: ResolveFormProps) {
+  const [action, setAction] = useState<ResolutionAction>(suggested ?? "approved");
   const [note, setNote] = useState("");
   const [name, setName] = useState(() => localStorage.getItem(NAME_KEY) ?? "");
   const [saving, setSaving] = useState(false);
