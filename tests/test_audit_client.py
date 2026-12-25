@@ -1,6 +1,11 @@
+import base64
+import json
 from types import SimpleNamespace
 
+import pytest
+
 from backend.audit import supabase_client
+from backend.audit.repository import RunRepository, StoreUnavailable
 from backend.audit.supabase_client import AuditLogger
 from backend.matching.match_record import build_match_record
 
@@ -156,3 +161,26 @@ def test_create_run_payload_and_returned_id(monkeypatch):
     assert captured["exception_count"] == 2
     assert captured["match_rate"] == 0.8953
     assert captured["processing_time_ms"] == 10.5
+
+
+def _legacy_key(role):
+    claims = base64.urlsafe_b64encode(json.dumps({"role": role}).encode()).decode()
+    return f"header.{claims.rstrip('=')}.signature"
+
+
+@pytest.mark.parametrize("key", ["sb_publishable_abc", _legacy_key("anon")])
+def test_public_keys_are_reported_instead_of_showing_an_empty_log(monkeypatch, key):
+    monkeypatch.setattr(supabase_client, "create_client", lambda *_: FakeClient())
+
+    audit = AuditLogger(url="https://x.supabase.co", key=key)
+
+    assert audit.is_connected is False
+    with pytest.raises(StoreUnavailable, match="public key"):
+        RunRepository(audit).latest_run()
+
+
+@pytest.mark.parametrize("key", ["sb_secret_abc", _legacy_key("service_role")])
+def test_server_keys_are_accepted(monkeypatch, key):
+    monkeypatch.setattr(supabase_client, "create_client", lambda *_: FakeClient())
+
+    assert AuditLogger(url="https://x.supabase.co", key=key).is_connected

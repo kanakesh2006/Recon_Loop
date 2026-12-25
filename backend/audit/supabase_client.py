@@ -8,6 +8,7 @@ report what was not written — the audit logger must never crash the pipeline.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -20,6 +21,25 @@ from backend.matching.match_record import MatchRecord
 logger = logging.getLogger(__name__)
 
 _INSERT_CHUNK = 500
+_NOT_CONFIGURED = "Supabase not configured: set SUPABASE_URL and SUPABASE_KEY in .env"
+_PUBLIC_KEY = (
+    "SUPABASE_KEY is a public key, which cannot open the audit log. Use the secret key "
+    "from Supabase > Settings > API Keys"
+)
+
+
+def is_public_key(key: str) -> bool:
+    """True for keys that row level security shuts out: publishable, or legacy anon."""
+    if key.startswith("sb_publishable_"):
+        return True
+    try:
+        payload = key.split(".")[1]
+        claims = json.loads(
+            base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
+        )
+        return claims.get("role") == "anon"
+    except (IndexError, ValueError, AttributeError):
+        return False
 
 
 class AuditLogger:
@@ -28,17 +48,20 @@ class AuditLogger:
         resolved_url = (url or os.getenv("SUPABASE_URL", "") or "").strip()
         resolved_key = (key or os.getenv("SUPABASE_KEY", "") or "").strip()
         self.client: Client | None = None
+        self.problem = ""
         if not resolved_url or not resolved_key:
-            logger.warning(
-                "SUPABASE_URL/SUPABASE_KEY not configured - audit log running in offline mode"
-            )
+            self.problem = _NOT_CONFIGURED
+        elif is_public_key(resolved_key):
+            # Reads would come back empty instead of failing, which looks like lost data.
+            self.problem = _PUBLIC_KEY
+        if self.problem:
+            logger.warning("%s - audit log offline", self.problem)
             return
         try:
             self.client = create_client(resolved_url, resolved_key)
         except Exception as exc:
-            logger.warning(
-                "Supabase client initialization failed (%s) - audit log offline", exc
-            )
+            self.problem = "Supabase rejected SUPABASE_URL or SUPABASE_KEY; check .env"
+            logger.warning("%s (%s) - audit log offline", self.problem, exc)
 
     @property
     def is_connected(self) -> bool:

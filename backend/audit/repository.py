@@ -161,9 +161,7 @@ class RunRepository:
 
     def _client(self):
         if not self.audit.client:
-            raise StoreUnavailable(
-                "Supabase not configured: set SUPABASE_URL and SUPABASE_KEY in .env"
-            )
+            raise StoreUnavailable(self.audit.problem)
         return self.audit.client
 
     def _query(self, build):

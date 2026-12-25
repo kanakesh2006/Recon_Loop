@@ -1,8 +1,8 @@
 -- ReconLoop — Supabase (Postgres) schema
 -- Paste into the Supabase SQL editor. Idempotent: safe to re-run on an existing project.
 --
--- SUPABASE_KEY must be the *service role* key (server-side only). Row level security is
--- enabled below without any policies, so the public "anon" key can neither read nor write.
+-- SUPABASE_KEY must be the project's *secret* key (server-side only). Row level security is
+-- enabled below without any policies, so public keys can neither read nor write.
 
 -- One row per pipeline execution. Counts are per ledger order and sum to total_events.
 CREATE TABLE IF NOT EXISTS recon_runs (
@@ -77,6 +77,10 @@ BEGIN
             'CREATE TRIGGER append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON %I '
             'FOR EACH STATEMENT EXECUTE FUNCTION reject_audit_mutation()', audited);
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', audited);
+        -- Supabase's API only sees tables granted explicitly. Secret keys act as service_role.
+        IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'service_role') THEN
+            EXECUTE format('GRANT SELECT, INSERT ON %I TO service_role', audited);
+        END IF;
     END LOOP;
 END;
 $$;
