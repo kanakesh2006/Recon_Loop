@@ -3,109 +3,42 @@ from types import SimpleNamespace
 import pytest
 
 from backend.agents.vector_store import (
-    FALLBACK_NAMESPACE,
+    EMBEDDING_MODEL,
     INDEX_DIMENSION,
-    PRIMARY_NAMESPACE,
-    HuggingFaceDualEmbeddings,
+    NAMESPACE,
     VectorStore,
 )
 
 
-class FakeHFPrimary:
-    def feature_extraction(self, text, model):
-        if "MiniLM" not in model:
-            return [0.25] * INDEX_DIMENSION
-        return [0.5] * 384
+class ApiError(Exception):
+    def __init__(self, status_code):
+        super().__init__(f"HTTP {status_code}")
+        self.status_code = status_code
 
 
-class FakeHFPrimaryDown:
-    def feature_extraction(self, text, model):
-        if "MiniLM" not in model:
-            raise RuntimeError("rate limited")
-        return [0.5] * 384
+class FakeInference:
+    def __init__(self):
+        self.calls = []
+        self.error = None
 
-
-def test_embeddings_primary_no_padding():
-    embeddings = HuggingFaceDualEmbeddings(api_key="k")
-    embeddings.client = FakeHFPrimary()
-
-    vector = embeddings.embed_query("why is this order short")
-
-    assert len(vector) == INDEX_DIMENSION
-    assert embeddings.active_backend == "bge"
-
-
-def test_embeddings_query_prefix_for_primary_and_plain_documents():
-    embeddings = HuggingFaceDualEmbeddings(api_key="k")
-
-    class Recording(FakeHFPrimary):
-        calls = []
-
-        def feature_extraction(self, text, model):
-            Recording.calls.append(text)
-            return super().feature_extraction(text, model)
-
-    embeddings.client = Recording()
-    embeddings.embed_query("fee rounding")
-
-    assert Recording.calls[0] == (
-        "Represent this sentence for searching relevant passages: fee rounding"
-    )
-
-    embeddings.embed_documents(["policy text"])
-
-    assert Recording.calls[-1] == "policy text"
-
-
-def test_embeddings_fallback_minilm_zero_padded():
-    embeddings = HuggingFaceDualEmbeddings(api_key="k")
-    embeddings.client = FakeHFPrimaryDown()
-
-    vectors = embeddings.embed_documents(["hello world"])
-
-    assert len(vectors) == 1
-    assert len(vectors[0]) == INDEX_DIMENSION
-    assert all(v == 0.0 for v in vectors[0][384:])
-    assert vectors[0][:384] == [0.5] * 384
-    assert embeddings.active_backend == "minilm"
-
-
-def test_embeddings_unavailable_raises(monkeypatch):
-    import pytest
-
-    monkeypatch.setattr("backend.agents.vector_store.load_dotenv", lambda *a, **k: None)
-    monkeypatch.delenv("HUGGING_FACE_API_KEY", raising=False)
-    monkeypatch.delenv("HF_TOKEN", raising=False)
-
-    embeddings = HuggingFaceDualEmbeddings(api_key="")
-    assert embeddings.is_available is False
-    with pytest.raises(RuntimeError):
-        embeddings.embed_query("anything")
-
-
-def test_vector_store_offline_mode(monkeypatch):
-    monkeypatch.setattr("backend.agents.vector_store.load_dotenv", lambda *a, **k: None)
-    monkeypatch.delenv("PINECONE_API_KEY", raising=False)
-    monkeypatch.delenv("HUGGING_FACE_API_KEY", raising=False)
-    monkeypatch.delenv("HF_TOKEN", raising=False)
-
-    store = VectorStore()
-
-    assert store.is_connected is False
-    assert store.embeddings.is_available is False
-    assert store.search("anything") == []
-    assert store.upsert_texts([{"id": "a", "text": "t"}]) == 0
-    assert store.seed_from_directory("no/such/dir") == 0
+    def embed(self, model, inputs, parameters):
+        self.calls.append((model, list(inputs), parameters))
+        if self.error:
+            raise self.error
+        return SimpleNamespace(
+            data=[SimpleNamespace(values=[0.1] * INDEX_DIMENSION) for _ in inputs]
+        )
 
 
 class FakeIndex:
     def __init__(self):
         self.upserts = []
         self.queries = []
+        self.deletes = []
+        self.delete_error = None
 
     def upsert(self, vectors, namespace):
         self.upserts.append((vectors, namespace))
-        return SimpleNamespace(upserted_count=len(vectors))
 
     def query(self, vector, top_k, include_metadata, namespace):
         self.queries.append({"namespace": namespace, "top_k": top_k})
@@ -114,172 +47,136 @@ class FakeIndex:
                 SimpleNamespace(
                     metadata={"text": "fee text", "source": "fee_schedule.md"},
                     score=0.93,
-                ),
-                SimpleNamespace(
-                    metadata={
-                        "text": "chargeback text",
-                        "source": "chargeback_policy.md",
-                    },
-                    score=0.81,
-                ),
+                )
             ]
         )
 
-
-class FakeIndexList:
-    def __init__(self, names):
-        self._names = list(names)
-
-    def names(self):
-        return list(self._names)
+    def delete(self, **kwargs):
+        if self.delete_error:
+            raise self.delete_error
+        self.deletes.append(kwargs)
 
 
 class FakePinecone:
-    last_instance = None
-    initial_names: list[str] = []
+    names: list[str] = []
 
     def __init__(self, api_key=None):
-        self.api_key = api_key
-        self.index_list = FakeIndexList(self.initial_names)
-        self.created_kwargs = None
-        self.fake_index = FakeIndex()
-        FakePinecone.last_instance = self
+        self.created = []
+        self.inference = FakeInference()
+        self.index = FakeIndex()
 
     def list_indexes(self):
-        return self.index_list
+        return SimpleNamespace(names=lambda: list(self.names))
 
     def create_index(self, **kwargs):
-        self.created_kwargs = kwargs
-        self.index_list._names.append(kwargs["name"])
+        self.created.append(kwargs)
 
     def Index(self, name):
-        return self.fake_index
+        return self.index
 
 
-def _stub_embeddings(backend="bge"):
-    return SimpleNamespace(
-        is_available=True,
-        active_backend=backend,
-        embed_query=lambda q: [0.1] * INDEX_DIMENSION,
-        embed_documents=lambda texts: [[0.1] * INDEX_DIMENSION for _ in texts],
-    )
-
-
-def test_vector_store_search_and_upsert_primary_namespace(monkeypatch):
-    monkeypatch.setattr("backend.agents.vector_store.load_dotenv", lambda *a, **k: None)
-    monkeypatch.setenv("PINECONE_API_KEY", "test-key")
+@pytest.fixture
+def store(monkeypatch):
     monkeypatch.setattr("backend.agents.vector_store.Pinecone", FakePinecone)
-
-    store = VectorStore(api_key="test-key")
-    store.embeddings = _stub_embeddings("bge")
-
-    assert store.is_connected is True
-    assert FakePinecone.last_instance.created_kwargs["dimension"] == INDEX_DIMENSION
-
-    written = store.upsert_texts(
-        [
-            {
-                "id": "fee_schedule.md::0",
-                "text": "fee text",
-                "metadata": {"source": "fee_schedule.md"},
-            }
-        ]
-    )
-    assert written == 1
-    vectors, namespace = FakePinecone.last_instance.fake_index.upserts[0]
-    assert namespace == PRIMARY_NAMESPACE
-    assert vectors[0][0] == "fee_schedule.md::0"
-    assert vectors[0][2]["text"] == "fee text"
-
-    results = store.search("why is the settlement short", top_k=2)
-    assert len(results) == 2
-    assert results[0]["source"] == "fee_schedule.md"
-    assert results[0]["score"] == 0.93
-    assert (
-        FakePinecone.last_instance.fake_index.queries[0]["namespace"]
-        == PRIMARY_NAMESPACE
-    )
+    return VectorStore(api_key="test-key")
 
 
-def test_vector_store_fallback_namespace(monkeypatch):
-    monkeypatch.setattr("backend.agents.vector_store.load_dotenv", lambda *a, **k: None)
-    monkeypatch.setenv("PINECONE_API_KEY", "test-key")
+def _docs(count):
+    return [
+        {"id": f"p::{i}", "text": f"text {i}", "metadata": {"source": "p.md"}}
+        for i in range(count)
+    ]
+
+
+def test_without_a_key_everything_is_a_quiet_no_op():
+    store = VectorStore()
+
+    assert store.is_connected is False
+    assert store.search("anything") == []
+    assert store.upsert_texts(_docs(1)) == 0
+    assert store.seed_from_directory("no/such/dir") == 0
+    assert store.clear() is False
+
+
+def test_missing_index_is_created_with_the_embedding_size(store):
+    assert store.pc.created[0]["dimension"] == INDEX_DIMENSION
+
+
+def test_existing_index_is_not_recreated(monkeypatch):
     monkeypatch.setattr("backend.agents.vector_store.Pinecone", FakePinecone)
+    monkeypatch.setattr(FakePinecone, "names", ["already-exists"])
 
-    store = VectorStore(api_key="test-key")
-    store.embeddings = _stub_embeddings("minilm")
-
-    store.search("chargeback policy")
-
-    assert (
-        FakePinecone.last_instance.fake_index.queries[0]["namespace"]
-        == FALLBACK_NAMESPACE
-    )
-
-
-def test_vector_store_existing_index_not_recreated(monkeypatch):
-    monkeypatch.setattr("backend.agents.vector_store.load_dotenv", lambda *a, **k: None)
-    monkeypatch.setenv("PINECONE_API_KEY", "test-key")
-    monkeypatch.setattr("backend.agents.vector_store.Pinecone", FakePinecone)
-
-    FakePinecone.last_instance = None
-    FakePinecone.initial_names = ["already-exists"]
     store = VectorStore(api_key="test-key", index_name="already-exists")
 
-    assert FakePinecone.last_instance.created_kwargs is None
-    assert store.is_connected is True
+    assert store.pc.created == []
+    assert store.is_connected
 
 
-def test_failed_reseed_keeps_the_existing_knowledge_base():
-    deleted = []
-    store = VectorStore(api_key="")
-    store.index = SimpleNamespace(
-        delete=lambda **kwargs: deleted.append(kwargs), upsert=lambda **kwargs: None
-    )
-    store.embeddings.client = object()
+def test_policies_and_questions_are_embedded_for_their_own_role(store):
+    assert store.upsert_texts(_docs(1)) == 1
+    results = store.search("why is the settlement short", top_k=2)
 
-    def broken_embed(texts):
-        raise RuntimeError("HF down")
-
-    store.embeddings.embed_documents = broken_embed
-    docs = [{"id": "a", "text": "policy", "metadata": {}}]
-
-    assert store.upsert_texts(docs, replace=True) == 0
-    assert deleted == []
-
-
-def test_clearing_a_namespace_that_does_not_exist_yet_is_fine():
-    class NotFound(Exception):
-        status = 404
-
-    def delete(**kwargs):
-        raise NotFound("Namespace not found")
-
-    store = VectorStore(api_key="")
-    store.index = SimpleNamespace(delete=delete)
-
-    assert store.clear_namespaces() is True
+    vectors, namespace = store.index.upserts[0]
+    assert namespace == NAMESPACE
+    assert vectors[0][0] == "p::0"
+    assert vectors[0][2] == {"source": "p.md", "text": "text 0"}
+    assert store.index.queries == [{"namespace": NAMESPACE, "top_k": 2}]
+    assert results == [{"text": "fee text", "source": "fee_schedule.md", "score": 0.93}]
+    assert [
+        (model, parameters["input_type"], parameters["dimension"])
+        for model, _, parameters in store.pc.inference.calls
+    ] == [
+        (EMBEDDING_MODEL, "passage", INDEX_DIMENSION),
+        (EMBEDDING_MODEL, "query", INDEX_DIMENSION),
+    ]
 
 
-def test_refused_embeddings_are_not_retried_on_every_search(monkeypatch):
-    calls = []
+def test_large_knowledge_bases_are_embedded_in_batches(store):
+    assert store.upsert_texts(_docs(100)) == 100
+    assert [len(inputs) for _, inputs, _ in store.pc.inference.calls] == [96, 4]
 
-    class Refusing:
-        def __init__(self, api_key):
-            pass
 
-        def feature_extraction(self, text, model):
-            calls.append(model)
-            error = RuntimeError("402 Payment Required")
-            error.response = SimpleNamespace(status_code=402)
-            raise error
+def test_reseeding_replaces_the_old_vectors(store):
+    assert store.upsert_texts(_docs(2), replace=True) == 2
+    assert store.index.deletes == [{"delete_all": True, "namespace": NAMESPACE}]
 
-    monkeypatch.setattr("backend.agents.vector_store.InferenceClient", Refusing)
-    embeddings = HuggingFaceDualEmbeddings(api_key="hf-test")
-    with pytest.raises(RuntimeError):
-        embeddings.embed_query("fees")
 
-    assert len(calls) == 2
-    assert not embeddings.is_available
-    embeddings._paused_until = 0.0
-    assert embeddings.is_available
+def test_failed_reseed_keeps_the_existing_knowledge_base(store):
+    store.pc.inference.error = RuntimeError("embedding service down")
+
+    assert store.upsert_texts(_docs(1), replace=True) == 0
+    assert store.index.deletes == []
+
+
+def test_first_seed_works_before_the_namespace_exists(store):
+    store.index.delete_error = ApiError(404)
+
+    assert store.upsert_texts(_docs(1), replace=True) == 1
+
+
+def test_reseed_stops_when_old_vectors_cannot_be_cleared(store):
+    store.index.delete_error = ApiError(500)
+
+    assert store.upsert_texts(_docs(1), replace=True) == 0
+    assert store.index.upserts == []
+
+
+@pytest.mark.parametrize("status", [401, 402, 403, 429])
+def test_refused_requests_are_not_retried_on_every_search(store, status):
+    store.pc.inference.error = ApiError(status)
+
+    assert store.search("fees") == []
+    assert store.search("fees") == []
+    assert len(store.pc.inference.calls) == 1
+
+    store._paused_until = 0.0
+    store.pc.inference.error = None
+    assert store.search("fees")
+
+
+def test_a_passing_glitch_does_not_pause_search(store):
+    store.pc.inference.error = RuntimeError("connection reset")
+    assert store.search("fees") == []
+
+    store.pc.inference.error = None
+    assert store.search("fees")

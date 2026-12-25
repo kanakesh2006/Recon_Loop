@@ -13,8 +13,6 @@ for _name in (
     "SUPABASE_KEY",
     "PINECONE_API_KEY",
     "GROQ_API_KEY",
-    "HUGGING_FACE_API_KEY",
-    "HF_TOKEN",
     "LANGSMITH_API_KEY",
     "ACCESS_TOKEN",
     "FEE_PERCENT",

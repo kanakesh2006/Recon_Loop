@@ -86,7 +86,7 @@ ReconLoop is differentiated on three specific axes the shipped products don't co
 - **Stage 3 — Confidence scorer:** combines signals from stages 1-2 into a single confidence score per candidate match, checks that order amount, fee, GST and bank credit agree, and routes each transaction into **auto-matched** (94.2% match rate), **needs review**, or **exception**.
 
 **Layer 4 — Agentic Reasoning (built on LangGraph ReAct Agent + Groq)**
-- **Vector store / RAG knowledge base:** Pinecone Serverless (768-d `bge-vectors` via Hugging Face `BAAI/bge-base-en-v1.5`), containing fee schedules, refund/chargeback policy docs, amount-mismatch and settlement delay rules. If it is unavailable, the same files are searched by keyword.
+- **Vector store / RAG knowledge base:** Pinecone Serverless (768-d, embedded with Pinecone's `llama-text-embed-v2`), containing fee schedules, refund/chargeback policy docs, amount-mismatch and settlement delay rules. If it is unavailable, the same files are searched by keyword.
 - **Exception Explainer Agent:** for every item that lands in the exception queue, retrieves relevant grounded context and produces a plain-English explanation ("this is short by ₹12 because Razorpay's standard 2% + ₹3 fee wasn't netted out in the ledger entry") along with an **AI Confidence Score** and suggested resolutions.
 - **Settlement Q&A Copilot:** a chat interface over the same data — "why is order #4521 short by ₹12?" — featuring **Web Speech API Voice Dictation** for hands-free queries.
 
@@ -217,8 +217,8 @@ Generate a labeled dataset where you **know the ground truth** before the pipeli
 | Frontend | React 19 + TypeScript + Vite + Tailwind CSS v4 | Dynamic upload, glassmorphism dashboard, Web Speech API voice copilot |
 | Matching engine | Python, pandas, rapidfuzz | Tiered exact key & fuzzy reference matching (integer paise arithmetic) |
 | Audit trail & Database | Supabase (PostgreSQL) | Append-only audit log, match records, explanations, human resolutions |
-| Vector store (RAG) | Pinecone Serverless | Dual-embedding namespaces (`bge-vectors`, `minilm-vectors`) |
-| Embeddings | Hugging Face Inference API | Primary: `BAAI/bge-base-en-v1.5` (768-d), Fallback: `all-MiniLM-L6-v2` |
+| Vector store (RAG) | Pinecone Serverless | 768-d index, one namespace per embedding model |
+| Embeddings | Pinecone Inference | `llama-text-embed-v2` (768-d) |
 | Agent Framework | LangChain + LangGraph | ReAct Agent with opt-in LangSmith tracing & bounded per-session memory |
 | LLMs | Groq API | Primary: `openai/gpt-oss-120b`, Fallback: `openai/gpt-oss-20b` |
 | Synthetic data | Python + Faker | Seeded 86-event held-out batch with 8 edge-case categories |

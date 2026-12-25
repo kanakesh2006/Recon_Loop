@@ -9,7 +9,6 @@ rapidfuzz>=3.14,<4
 faker>=40.37,<41
 supabase>=2.31,<3
 pinecone>=9.1,<10
-huggingface-hub>=1.28,<2
 langchain-core>=1.6,<2
 langchain-groq>=1.1,<2
 langchain-text-splitters>=1.1,<2

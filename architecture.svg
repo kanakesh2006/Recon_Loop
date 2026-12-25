@@ -156,7 +156,7 @@
     <rect x="920" y="369" width="520" height="68" rx="8" fill="#FFFFFF" stroke="#DDD6FE" stroke-width="1.2"/>
     <rect x="920" y="369" width="6" height="68" rx="3" fill="#8B5CF6"/>
     <text x="942" y="394" font-size="13" font-weight="700" fill="#3B0764">Embeddings</text>
-    <text x="942" y="412" font-size="11.5" fill="#5B21B6">Hugging Face Inference API — BAAI/bge-base-en-v1.5</text>
+    <text x="942" y="412" font-size="11.5" fill="#5B21B6">Pinecone Inference — llama-text-embed-v2</text>
   </g>
   <g>
     <rect x="920" y="449" width="520" height="100" rx="8" fill="#FFFFFF" stroke="#DDD6FE" stroke-width="1.4"/>
