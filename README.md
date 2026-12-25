@@ -5,6 +5,12 @@
 **Razorpay AI Buildathon | Track 04: AI Finance Controller**
 
 [![CI](https://github.com/kanakesh2006/Recon_Loop/actions/workflows/ci.yml/badge.svg)](https://github.com/kanakesh2006/Recon_Loop/actions/workflows/ci.yml)
+[![Tests: 432 passing](https://img.shields.io/badge/tests-432_passing-brightgreen)](https://github.com/kanakesh2006/Recon_Loop/actions/workflows/ci.yml)
+[![200 unseen batches: 99.98% correct](https://img.shields.io/badge/200_unseen_batches-99.98%25_correct-brightgreen)](eval_report.md)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12+-3776AB?logo=python&logoColor=white)](#tech-stack)
+[![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](#tech-stack)
+[![React 19](https://img.shields.io/badge/React_19-20232A?logo=react&logoColor=61DAFB)](#tech-stack)
+[![LangGraph](https://img.shields.io/badge/LangGraph-1C3C3C?logo=langgraph&logoColor=white)](#tech-stack)
 
 ReconLoop reconciles an internal ledger, a payment gateway report and a bank statement. Rules match the orders and check that the amounts agree. AI explains what is left, citing the policy it relied on. A person decides, and every decision goes into an append-only audit trail.
 
