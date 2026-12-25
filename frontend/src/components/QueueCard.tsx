@@ -10,6 +10,12 @@ interface QueueCardProps {
   onAsk: (question: string) => void;
 }
 
+const EXPLAINED_BY = {
+  llm: "Explained by AI",
+  rules: "Explained by rules",
+  unknown: "Source of this explanation was not recorded",
+};
+
 export default function QueueCard({ item, precedent, onResolved, onAsk }: QueueCardProps) {
   const [resolving, setResolving] = useState(false);
   const { details, resolution } = item;
@@ -34,7 +40,7 @@ export default function QueueCard({ item, precedent, onResolved, onAsk }: QueueC
         {item.explanation || details.reason || "No explanation was recorded."}
       </p>
       <p className="mt-2 text-xs text-muted">
-        {details.explanation_source === "llm" ? "Explained by AI" : "Explained by rules"}
+        {EXPLAINED_BY[details.explanation_source ?? "unknown"]}
         {details.explanation_source === "llm" &&
           item.explanation_confidence !== null &&
           ` · confidence ${formatPercent(item.explanation_confidence)}`}

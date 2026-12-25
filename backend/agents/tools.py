@@ -183,11 +183,16 @@ def undecided_items(text: str) -> list[str]:
     return [visible(r.txn_ids[0]) for r in named if r.match_id not in decisions]
 
 
+def _reviewer_note(note: str) -> str:
+    shown = visible(note, _MAX_NOTE_CHARS) or "no note"
+    return "the note is hidden from the AI" if shown == HIDDEN else shown
+
+
 def describe_past_decisions(root_cause: str) -> str:
     """Recent reviewer decisions for a cause, one per line; empty if there are none."""
     return "\n".join(
         f"- {d['action']} on {str(d['resolved_at'])[:10]}: "
-        f"{visible(d['note'], _MAX_NOTE_CHARS) or 'no note'}"
+        f"{_reviewer_note(d['note'])}"
         for d in _past_decisions([root_cause])[:_MAX_PAST_DECISIONS]
     )
 
